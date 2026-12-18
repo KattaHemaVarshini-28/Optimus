@@ -744,6 +744,7 @@ export class AssistantView extends LitElement {
         if (textInput && textInput.value.trim()) {
             const message = textInput.value.trim();
             textInput.value = '';
+            textInput.blur();
             await this.onSendText(message);
         }
     }
@@ -752,6 +753,8 @@ export class AssistantView extends LitElement {
         if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
             this.handleSendText();
+        } else if (e.key === 'Escape') {
+            e.target?.blur?.();
         }
     }
 
@@ -958,10 +961,11 @@ export class AssistantView extends LitElement {
             <div class="response-container" id="responseContainer"></div>
             ${
                 (this.isAwaitingResponse || this.isAnalyzing) && this.responses.length > 0
-                    ? html`<div style="padding: 4px 16px; font-size: 12px; font-family: var(--font-mono); color: var(--text-muted);">${this.statusText || 'Generating response...'}</div>`
+                    ? html`<div style="padding: 4px 16px; font-size: 12px; font-family: var(--font-mono); color: var(--text-muted);">
+                          ${this.statusText || 'Generating response...'}
+                      </div>`
                     : ''
             }
-
             ${
                 hasMultipleResponses
                     ? html`

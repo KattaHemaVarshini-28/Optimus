@@ -21,20 +21,20 @@ async function captureScreen(main) {
 }
 
 /** Cuts out an area, given as fractions (0–1) of the image, and encodes it for upload. */
-function cropScreenshot(image, area) {
+function cropScreenshot(image, area, { maxSide = MAX_SIDE, quality = 85 } = {}) {
     const size = image.getSize();
     const x = Math.min(size.width - 1, Math.round(area.x * size.width));
     const y = Math.min(size.height - 1, Math.round(area.y * size.height));
     const width = Math.max(1, Math.min(size.width - x, Math.round(area.width * size.width)));
     const height = Math.max(1, Math.min(size.height - y, Math.round(area.height * size.height)));
     let result = image.crop({ x, y, width, height });
-    const scale = MAX_SIDE / Math.max(width, height);
+    const scale = maxSide / Math.max(width, height);
     if (scale < 1)
         result = result.resize({
             width: Math.max(1, Math.round(width * scale)),
             height: Math.max(1, Math.round(height * scale)),
             quality: 'best',
         });
-    return { bytes: result.toJPEG(85), mime: 'image/jpeg' };
+    return { bytes: result.toJPEG(quality), mime: 'image/jpeg' };
 }
 module.exports = { captureScreen, cropScreenshot };

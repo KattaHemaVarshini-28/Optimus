@@ -40,6 +40,7 @@ const DEFAULT_PREFERENCES = {
     meetingPlatform: '',
     answerLength: 'normal',
     bulletPoints: false,
+    captureMode: 'full',
 };
 
 const DEFAULT_KEYBINDS = null; // null means use system defaults

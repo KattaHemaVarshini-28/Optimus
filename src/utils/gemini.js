@@ -1218,8 +1218,6 @@ function setupGeminiIpcHandlers(geminiSessionRef, cloudAuth, getMainWindow) {
                 throw new Error('Choose a valid meeting role.');
             if (typeof context !== 'string' || context.length > 32000) throw new Error('AI context must be at most 32,000 characters.');
             const sessionDetails = cleanSessionDetails(details);
-            // Meeting apps get the area picker by default; "Other" (e.g. a browser call) sends the whole screen.
-            require('./live-settings').setSessionCaptureMode(sessionDetails.platform === 'other' ? 'full' : 'select');
             const backendSessionId = await connectCloud(token, audioMode, { role: profile, context, details: sessionDetails });
             initializeNewSession(profile, context);
             require('../storage').saveSession(currentSessionId, {

@@ -100,7 +100,7 @@ async function takeScreenshot(main, theme, { fullScreen = false } = {}) {
     try {
         const image = await captureScreen(main);
         if (cancelled || main.isDestroyed()) return null;
-        if (fullScreen) return cropScreenshot(image, { x: 0, y: 0, width: 1, height: 1 });
+        if (fullScreen) return cropScreenshot(image, { x: 0, y: 0, width: 1, height: 1 }, { maxSide: 1280, quality: 78 });
         main.webContents.send('update-status', 'Select an area to analyze');
         const area = await selectArea(main, image, theme, request);
         return area && cropScreenshot(image, area);

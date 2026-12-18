@@ -225,13 +225,13 @@ export class CheatingDaddyApp extends LitElement {
                 background: var(--bg-surface);
                 border-bottom: 1px solid var(--border);
                 height: 36px;
-                -webkit-app-region: drag;
+                -webkit-app-region: no-drag;
             }
 
             .live-bar-left {
                 display: flex;
                 align-items: center;
-                -webkit-app-region: drag;
+                -webkit-app-region: no-drag;
                 z-index: 1;
             }
 
@@ -265,14 +265,14 @@ export class CheatingDaddyApp extends LitElement {
                 line-height: 1;
                 color: var(--text-primary);
                 white-space: nowrap;
-                -webkit-app-region: drag;
+                -webkit-app-region: no-drag;
             }
 
             .live-bar-right {
                 display: flex;
                 align-items: center;
                 gap: var(--space-md);
-                -webkit-app-region: drag;
+                -webkit-app-region: no-drag;
                 z-index: 1;
             }
 
@@ -706,6 +706,76 @@ export class CheatingDaddyApp extends LitElement {
 
         if (window.require) {
             const { ipcRenderer } = window.require('electron');
+            const EDITABLE_SELECTOR =
+                'input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]), textarea, select, [contenteditable="true"]';
+            this._windowFocusable = false;
+            this._focusRevertTimer = null;
+
+            const getDeepActiveElement = () => {
+                let active = document.activeElement;
+                while (active && active.shadowRoot && active.shadowRoot.activeElement) {
+                    active = active.shadowRoot.activeElement;
+                }
+                return active;
+            };
+
+            const setWindowFocusable = (focusable, sync = false) => {
+                if (typeof process !== 'undefined' && process.platform !== 'win32') return;
+                clearTimeout(this._focusRevertTimer);
+                if (this._windowFocusable === focusable) return;
+                this._windowFocusable = focusable;
+                if (sync) {
+                    ipcRenderer.sendSync('set-window-focusable', focusable);
+                } else {
+                    ipcRenderer.send('set-window-focusable', focusable);
+                }
+            };
+
+            this._onGlobalPointerDown = event => {
+                const path = event.composedPath ? event.composedPath() : [event.target];
+                const isLiveSettingsTrigger = path.some(el => el instanceof Element && el.matches('.live-bar-back[aria-haspopup="dialog"]'));
+                if (!isLiveSettingsTrigger) {
+                    ipcRenderer.send('live-settings-dismiss');
+                }
+                const editableTarget = path.find(el => el instanceof Element && el.matches(EDITABLE_SELECTOR));
+                if (editableTarget) {
+                    setWindowFocusable(true, true);
+                    requestAnimationFrame(() => {
+                        if (editableTarget.isConnected && getDeepActiveElement() !== editableTarget) {
+                            editableTarget.focus?.();
+                        }
+                    });
+                } else {
+                    const active = getDeepActiveElement();
+                    if (active && active.matches?.(EDITABLE_SELECTOR)) {
+                        active.blur?.();
+                    }
+                    setWindowFocusable(false, false);
+                }
+            };
+
+            this._onGlobalFocusIn = () => {
+                clearTimeout(this._focusRevertTimer);
+                const active = getDeepActiveElement();
+                if (active && active.matches?.(EDITABLE_SELECTOR)) {
+                    setWindowFocusable(true, true);
+                }
+            };
+
+            this._onGlobalFocusOut = () => {
+                clearTimeout(this._focusRevertTimer);
+                this._focusRevertTimer = setTimeout(() => {
+                    const active = getDeepActiveElement();
+                    if (!active || !active.matches?.(EDITABLE_SELECTOR)) {
+                        setWindowFocusable(false, false);
+                    }
+                }, 60);
+            };
+
+            window.addEventListener('pointerdown', this._onGlobalPointerDown, true);
+            window.addEventListener('focusin', this._onGlobalFocusIn, true);
+            window.addEventListener('focusout', this._onGlobalFocusOut, true);
+
             ipcRenderer.on('cloud-response', (_, response) => this.handleCloudResponse(response));
             ipcRenderer.on('cloud-billing-update', (_, billing) => {
                 this._liveBilling = billing;
@@ -741,6 +811,16 @@ export class CheatingDaddyApp extends LitElement {
     disconnectedCallback() {
         super.disconnectedCallback();
         this._stopTimer();
+        clearTimeout(this._focusRevertTimer);
+        if (this._onGlobalPointerDown) {
+            window.removeEventListener('pointerdown', this._onGlobalPointerDown, true);
+        }
+        if (this._onGlobalFocusIn) {
+            window.removeEventListener('focusin', this._onGlobalFocusIn, true);
+        }
+        if (this._onGlobalFocusOut) {
+            window.removeEventListener('focusout', this._onGlobalFocusOut, true);
+        }
         if (window.require) {
             const { ipcRenderer } = window.require('electron');
             ipcRenderer.removeAllListeners('cloud-response');
@@ -873,7 +953,7 @@ export class CheatingDaddyApp extends LitElement {
     }
 
     _startHeaderDrag(event) {
-        if (event.button !== 0 || event.target.closest('.navigation-meta, .window-controls')) return;
+        if (event.button !== 0 || event.target.closest('button, input, textarea, select, a, .navigation-meta, .window-controls')) return;
         this._headerDragged = false;
         this._headerDrag = { x: event.screenX, y: event.screenY, pointerId: event.pointerId, target: event.target };
         // Capture on the original tab so a click without movement still activates it.
@@ -1376,12 +1456,7 @@ export class CheatingDaddyApp extends LitElement {
             const tooltip = `Update ready${versionLabel} — click to restart`;
             return html`
                 <div class="update-status-wrap">
-                    <button
-                        type="button"
-                        class="update-restart-btn"
-                        @click=${() => this._installDownloadedUpdate()}
-                        aria-label=${tooltip}
-                    >
+                    <button type="button" class="update-restart-btn" @click=${() => this._installDownloadedUpdate()} aria-label=${tooltip}>
                         <svg width="15" height="15" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">
                             <path
                                 d="M240,56v48a8,8,0,0,1-8,8H184a8,8,0,0,1,0-16H211.4L184.81,71.64l-.25-.24a80,80,0,1,0-1.67,114.78,8,8,0,0,1,11,11.63A95.44,95.44,0,0,1,128,224h-1.32A96,96,0,1,1,195.75,60L224,85.8V56a8,8,0,1,1,16,0Z"
@@ -1400,7 +1475,14 @@ export class CheatingDaddyApp extends LitElement {
         if (!this._isLiveMode()) return '';
 
         return html`
-            <div class="live-bar">
+            <div
+                class="live-bar"
+                @pointerdown=${this._startHeaderDrag}
+                @pointermove=${this._moveHeaderDrag}
+                @pointerup=${this._endHeaderDrag}
+                @pointercancel=${this._endHeaderDrag}
+                @lostpointercapture=${this._endHeaderDrag}
+            >
                 <div class="live-bar-left" style="gap: 10px; min-width: 0;">
                     <button class="live-bar-back" @click=${() => this.handleClose()} title="End session">
                         <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">
@@ -1412,13 +1494,15 @@ export class CheatingDaddyApp extends LitElement {
                     ${this.statusText ? html`<span class="live-bar-text" style="overflow:hidden;text-overflow:ellipsis;max-width:220px;">${this.statusText}</span>` : ''}
                 </div>
                 <div class="live-bar-right">
-                    ${this._liveBilling?.mode === 'trial' && Number.isFinite(this._liveBilling.minutesRemaining)
-                        ? html`<span class="live-billing-pill ${this._liveBillingWarning ? 'warning' : ''}"
-                              >${this._liveBilling.minutesRemaining}m left</span
-                          >`
-                        : this._liveBillingWarning && Number.isFinite(this._liveBillingWarning.minutesRemaining)
-                          ? html`<span class="live-billing-pill warning">${formatMinutes(this._liveBillingWarning.minutesRemaining)} left</span>`
-                          : ''}
+                    ${
+                        this._liveBilling?.mode === 'trial' && Number.isFinite(this._liveBilling.minutesRemaining)
+                            ? html`<span class="live-billing-pill ${this._liveBillingWarning ? 'warning' : ''}"
+                                  >${this._liveBilling.minutesRemaining}m left</span
+                              >`
+                            : this._liveBillingWarning && Number.isFinite(this._liveBillingWarning.minutesRemaining)
+                              ? html`<span class="live-billing-pill warning">${formatMinutes(this._liveBillingWarning.minutesRemaining)} left</span>`
+                              : ''
+                    }
                     <span class="live-bar-text">${this.getElapsedTime()}</span>
                     ${this._isClickThrough ? html`<span class="live-bar-text">[click through]</span>` : ''}
                     <button
@@ -1462,9 +1546,11 @@ export class CheatingDaddyApp extends LitElement {
                 <div class="live-banner ended" role="alert">
                     <span>${this._sessionEndedInfo.message}</span>
                     <div class="live-banner-actions">
-                        ${showUpgrade
-                            ? html`<button type="button" @click=${() => this.handleExternalLinkClick(this._dashboardUrl)}>Manage plan</button>`
-                            : ''}
+                        ${
+                            showUpgrade
+                                ? html`<button type="button" @click=${() => this.handleExternalLinkClick(this._dashboardUrl)}>Manage plan</button>`
+                                : ''
+                        }
                         <button type="button" @click=${() => this.handleClose()}>Back</button>
                     </div>
                 </div>
@@ -1498,8 +1584,7 @@ export class CheatingDaddyApp extends LitElement {
             <div class="app-shell ${isLive ? 'live' : this.currentView === 'main' && this._cloudHomeSelected ? 'cloud-home' : ''}">
                 ${isLive ? '' : this.renderTopNavigation()}
                 <div class="content">
-                    ${isLive ? this.renderLiveBar() : ''}
-                    ${isLive ? this._renderLiveBanner() : ''}
+                    ${isLive ? this.renderLiveBar() : ''} ${isLive ? this._renderLiveBanner() : ''}
                     <div class="content-inner ${isLive ? 'live' : ''}">${this.renderCurrentView()}</div>
                 </div>
             </div>

@@ -37,11 +37,51 @@ function moveWindow(mainWindow, dx, dy) {
     }
 }
 
+function setWindowStealthFocusable(mainWindow, focusable) {
+    if (process.platform !== 'win32' || !mainWindow || mainWindow.isDestroyed()) return;
+    try {
+        if (!focusable) {
+            if (mainWindow.isFocused()) {
+                mainWindow.blur();
+            }
+            if (mainWindow.isFocusable()) {
+                mainWindow.setFocusable(false);
+            }
+            mainWindow.setAlwaysOnTop(true, 'screen-saver', 1);
+        } else {
+            if (!mainWindow.isFocusable()) {
+                mainWindow.setFocusable(true);
+            }
+            mainWindow.focus();
+            mainWindow.setAlwaysOnTop(true, 'screen-saver', 1);
+        }
+    } catch (error) {
+        console.warn('Error updating window focusability:', error.message);
+    }
+}
+
+function showWindowSilently(mainWindow) {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (mainWindow.isMinimized()) {
+        mainWindow.restore();
+    }
+    if (process.platform === 'win32') {
+        setWindowStealthFocusable(mainWindow, false);
+        mainWindow.showInactive();
+        mainWindow.setAlwaysOnTop(true, 'screen-saver', 1);
+        mainWindow.moveTop();
+    } else {
+        mainWindow.show();
+        mainWindow.focus();
+    }
+}
+
 function createWindow(sendToRenderer, geminiSessionRef) {
     const initialMode = !storage.getConfig().onboarded || (!app.isPackaged && app.commandLine.hasSwitch('onboarding')) ? 'onboarding' : 'main';
     const initialBounds = getWindowBounds(storage, initialMode, screen);
     const initialZoom = getAutoZoomFactor(initialBounds.workArea);
-    const shouldStartHidden = process.env.OPTIMUS_HIDDEN === '1' || process.env.CHEATING_DADDY_HIDDEN === '1';
+    const shouldStartHidden = process.platform === 'win32' ? true : process.env.OPTIMUS_HIDDEN === '1' || process.env.CHEATING_DADDY_HIDDEN === '1';
+    const envHidden = process.env.OPTIMUS_HIDDEN === '1' || process.env.CHEATING_DADDY_HIDDEN === '1';
 
     const mainWindow = new BrowserWindow({
         x: initialBounds.x,
@@ -57,6 +97,7 @@ function createWindow(sendToRenderer, geminiSessionRef) {
         transparent: true,
         hasShadow: false,
         show: !shouldStartHidden,
+        focusable: process.platform !== 'win32',
         alwaysOnTop: process.platform === 'win32',
         ...(process.platform === 'win32' ? { icon: path.join(__dirname, '../assets/logo.ico') } : {}),
         webPreferences: {
@@ -116,6 +157,14 @@ function createWindow(sendToRenderer, geminiSessionRef) {
 
     mainWindow.loadFile(path.join(__dirname, '../index.html'));
 
+    if (process.platform === 'win32' && !envHidden) {
+        mainWindow.webContents.once('dom-ready', () => {
+            if (!mainWindow.isDestroyed() && !envHidden) {
+                showWindowSilently(mainWindow);
+            }
+        });
+    }
+
     const initShortcuts = () => {
         if (mainWindow.isDestroyed()) return;
         const defaultKeybinds = getDefaultKeybinds();
@@ -152,6 +201,7 @@ function createWindow(sendToRenderer, geminiSessionRef) {
             if (mainWindow && !mainWindow.isDestroyed()) {
                 freeTyping.release();
                 cancelScreenshot();
+                setWindowStealthFocusable(mainWindow, false);
                 mainWindow.hide();
             }
             return;
@@ -160,8 +210,18 @@ function createWindow(sendToRenderer, geminiSessionRef) {
         // Window movement fallback (supports Arrow keys, >, <, and both Ctrl and Alt modifiers)
         const isUp = input.key === 'ArrowUp' || input.key === 'Up' || input.code === 'ArrowUp';
         const isDown = input.key === 'ArrowDown' || input.key === 'Down' || input.code === 'ArrowDown';
-        const isLeft = input.key === 'ArrowLeft' || input.key === 'Left' || input.code === 'ArrowLeft' || input.key === '<' || (input.shift && input.code === 'Comma');
-        const isRight = input.key === 'ArrowRight' || input.key === 'Right' || input.code === 'ArrowRight' || input.key === '>' || (input.shift && input.code === 'Period');
+        const isLeft =
+            input.key === 'ArrowLeft' ||
+            input.key === 'Left' ||
+            input.code === 'ArrowLeft' ||
+            input.key === '<' ||
+            (input.shift && input.code === 'Comma');
+        const isRight =
+            input.key === 'ArrowRight' ||
+            input.key === 'Right' ||
+            input.code === 'ArrowRight' ||
+            input.key === '>' ||
+            (input.shift && input.code === 'Period');
 
         const isMoveModifier = modKey || input.alt;
         const inc = getMoveIncrement(mainWindow);
@@ -241,7 +301,11 @@ function updateGlobalShortcuts(keybinds, mainWindow, sendToRenderer, geminiSessi
         { action: 'moveUp', primary: effectiveKeybinds.moveUp || (isMac ? 'Alt+Up' : 'Ctrl+Up'), alt: isMac ? 'Ctrl+Up' : 'Alt+Up' },
         { action: 'moveDown', primary: effectiveKeybinds.moveDown || (isMac ? 'Alt+Down' : 'Ctrl+Down'), alt: isMac ? 'Ctrl+Down' : 'Alt+Down' },
         { action: 'moveLeft', primary: effectiveKeybinds.moveLeft || (isMac ? 'Alt+Left' : 'Ctrl+Left'), alt: isMac ? 'Ctrl+Left' : 'Alt+Left' },
-        { action: 'moveRight', primary: effectiveKeybinds.moveRight || (isMac ? 'Alt+Right' : 'Ctrl+Right'), alt: isMac ? 'Ctrl+Right' : 'Alt+Right' },
+        {
+            action: 'moveRight',
+            primary: effectiveKeybinds.moveRight || (isMac ? 'Alt+Right' : 'Ctrl+Right'),
+            alt: isMac ? 'Ctrl+Right' : 'Alt+Right',
+        },
     ];
 
     moveKeyPairs.forEach(({ action, primary, alt }) => {
@@ -270,15 +334,15 @@ function updateGlobalShortcuts(keybinds, mainWindow, sendToRenderer, geminiSessi
             globalShortcut.register(effectiveKeybinds.toggleVisibility, () => {
                 if (!isAlive()) return;
                 if (mainWindow.isMinimized()) {
-                    mainWindow.restore();
-                    mainWindow.show();
+                    showWindowSilently(mainWindow);
                     return;
                 }
                 if (cancelScreenshot() || mainWindow.isVisible()) {
                     freeTyping.release();
+                    setWindowStealthFocusable(mainWindow, false);
                     mainWindow.hide();
                 } else {
-                    mainWindow.showInactive();
+                    showWindowSilently(mainWindow);
                 }
             });
             console.log(`Registered toggleVisibility: ${effectiveKeybinds.toggleVisibility}`);
@@ -411,6 +475,7 @@ function updateGlobalShortcuts(keybinds, mainWindow, sendToRenderer, geminiSessi
                 if (mainWindow && !mainWindow.isDestroyed()) {
                     freeTyping.release();
                     cancelScreenshot();
+                    setWindowStealthFocusable(mainWindow, false);
                     mainWindow.hide();
                 }
             });
@@ -425,11 +490,7 @@ function updateGlobalShortcuts(keybinds, mainWindow, sendToRenderer, geminiSessi
         globalShortcut.register('Ctrl+Alt+D', () => {
             console.log('Ctrl+Alt+D triggered - popping up window');
             if (mainWindow && !mainWindow.isDestroyed()) {
-                if (mainWindow.isMinimized()) {
-                    mainWindow.restore();
-                }
-                mainWindow.show();
-                mainWindow.focus();
+                showWindowSilently(mainWindow);
             }
         });
         console.log('Registered pop-up shortcut: Ctrl+Alt+D');
@@ -514,7 +575,13 @@ function setupWindowIpcHandlers(mainWindow, sendToRenderer, geminiSessionRef, in
             if (!isLiveMode) freeTyping.release();
             windowSizes.setMode(view === 'onboarding' ? 'onboarding' : isLiveMode ? 'live' : 'main');
 
-            if (process.platform !== 'win32') {
+            if (process.platform === 'win32') {
+                mainWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+                mainWindow.setAlwaysOnTop(true, 'screen-saver', 1);
+                if (isLiveMode) {
+                    setWindowStealthFocusable(mainWindow, false);
+                }
+            } else {
                 mainWindow.setAlwaysOnTop(isLiveMode);
                 mainWindow.setVisibleOnAllWorkspaces(isLiveMode, { visibleOnFullScreen: isLiveMode });
             }
@@ -525,6 +592,16 @@ function setupWindowIpcHandlers(mainWindow, sendToRenderer, geminiSessionRef, in
         }
     };
     ipcMain.on('view-changed', onViewChanged);
+
+    const onSetFocusable = (event, focusable) => {
+        if (mainWindow.isDestroyed() || event.sender !== mainWindow.webContents || typeof focusable !== 'boolean') {
+            event.returnValue = false;
+            return;
+        }
+        setWindowStealthFocusable(mainWindow, focusable);
+        event.returnValue = true;
+    };
+    ipcMain.on('set-window-focusable', onSetFocusable);
 
     ipcMain.removeHandler('window-minimize');
     ipcMain.handle('window-minimize', () => {
@@ -576,9 +653,10 @@ function setupWindowIpcHandlers(mainWindow, sendToRenderer, geminiSessionRef, in
 
             if (cancelScreenshot() || mainWindow.isVisible()) {
                 freeTyping.release();
+                setWindowStealthFocusable(mainWindow, false);
                 mainWindow.hide();
             } else {
-                mainWindow.showInactive();
+                showWindowSilently(mainWindow);
             }
             return { success: true };
         } catch (error) {
@@ -596,6 +674,7 @@ function setupWindowIpcHandlers(mainWindow, sendToRenderer, geminiSessionRef, in
         ipcMain.removeListener('shortcut-recording', onShortcutRecording);
         ipcMain.removeHandler('shortcut-check');
         ipcMain.removeListener('view-changed', onViewChanged);
+        ipcMain.removeListener('set-window-focusable', onSetFocusable);
         ipcMain.removeListener('window-drag-start', onDragStart);
         ipcMain.removeListener('window-drag-move', onDragMove);
         ipcMain.removeListener('window-drag-end', onDragEnd);

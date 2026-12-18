@@ -35,10 +35,9 @@ function getShortcutRows() {
     return rows;
 }
 
-// How Analyze Screen captures: 'select' opens the area picker, 'full' sends the whole screen.
-// Kept in memory only, for the current live session; every new session starts at 'select'.
+// How Analyze Screen captures: 'full' sends the whole screen immediately (default), 'select' opens the area picker.
 const CAPTURE_MODES = ['select', 'full'];
-let captureMode = 'select';
+let captureMode = storage.getPreferences().captureMode === 'select' ? 'select' : 'full';
 const getCaptureMode = () => captureMode;
 /** Sets the starting mode for the session about to begin; the live settings toggle can still change it. */
 const setSessionCaptureMode = mode => {
@@ -57,7 +56,11 @@ function setupLiveSettings(getMainWindow) {
     ipcMain.on('view-changed', (event, view) => {
         if (event.sender === getMainWindow()?.webContents && view !== 'assistant') {
             close();
-            captureMode = 'select';
+        }
+    });
+    ipcMain.on('live-settings-dismiss', event => {
+        if (event.sender === getMainWindow()?.webContents) {
+            close();
         }
     });
     const recentlyBlurred = kind => closedByBlurKind === kind && Date.now() - closedByBlurAt < 300;
@@ -111,6 +114,7 @@ function setupLiveSettings(getMainWindow) {
             parent: main,
             frame: false,
             show: false,
+            focusable: process.platform !== 'win32',
             resizable: false,
             minimizable: false,
             maximizable: false,
@@ -160,8 +164,13 @@ function setupLiveSettings(getMainWindow) {
             .loadFile(path.join(__dirname, file))
             .then(() => {
                 if (!current.isDestroyed()) {
-                    current.show();
-                    current.focus();
+                    current.setAlwaysOnTop(true, 'screen-saver', 1);
+                    if (process.platform === 'win32') {
+                        current.showInactive();
+                    } else {
+                        current.show();
+                        current.focus();
+                    }
                 }
             })
             .catch(close);
@@ -189,6 +198,7 @@ function setupLiveSettings(getMainWindow) {
         if (key === 'captureMode') {
             if (!CAPTURE_MODES.includes(value)) return false;
             captureMode = value;
+            storage.updatePreference('captureMode', value);
             return true;
         }
         if (key === 'theme') {
