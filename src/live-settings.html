@@ -1,0 +1,37 @@
+<!doctype html>
+<html data-theme="dark">
+    <head>
+        <meta charset="utf-8" />
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'" />
+        <title>Live settings</title>
+        <link rel="stylesheet" href="live-settings.css" />
+    </head>
+    <body>
+        <header>
+            <strong>Live settings</strong><span id="status" class="status" role="status"></span
+            ><button id="close" aria-label="Close settings" title="Close (Esc)">×</button>
+        </header>
+        <div class="theme-control">
+            <span id="theme-label">Theme</span>
+            <div class="theme-options" role="group" aria-labelledby="theme-label">
+                <button class="theme-choice" data-theme="light" aria-pressed="false" disabled>Light</button>
+                <button class="theme-choice" data-theme="dark" aria-pressed="false" disabled>Dark</button>
+            </div>
+        </div>
+        <div class="theme-control capture-control">
+            <span id="capture-label">Analyze screen mode</span>
+            <div class="theme-options" role="group" aria-labelledby="capture-label">
+                <button class="capture-choice" data-mode="select" aria-pressed="false" disabled>Area selection</button>
+                <button class="capture-choice" data-mode="full" aria-pressed="false" disabled>Full screen</button>
+            </div>
+        </div>
+        <div class="control">
+            <label for="transparency">Transparency</label><output id="transparency-value"></output
+            ><input disabled id="transparency" type="range" min="0" max="1" step="0.01" />
+        </div>
+        <div class="control">
+            <label for="font">Font size</label><output id="font-value"></output><input disabled id="font" type="range" min="12" max="32" step="1" />
+        </div>
+        <script src="live-settings.js"></script>
+    </body>
+</html>

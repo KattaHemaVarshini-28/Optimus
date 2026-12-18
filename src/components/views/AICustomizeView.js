@@ -1,3 +1,4 @@
+import { brandStyles } from '../brandStyles.js';
 import { html, css, LitElement } from '../../assets/lit-core-2.7.4.min.js';
 import { unifiedPageStyles } from './sharedPageStyles.js';
 
@@ -11,17 +12,14 @@ export class AICustomizeView extends LitElement {
             .unified-wrap {
                 height: 100%;
             }
-            section.surface {
+            .context-surface {
                 flex: 1;
                 display: flex;
                 flex-direction: column;
+                min-height: 280px;
             }
-            .form-grid {
-                flex: 1;
-                display: flex;
-                flex-direction: column;
-            }
-            .form-group.vertical {
+            .context-surface .form-grid,
+            .context-surface .form-group.vertical {
                 flex: 1;
                 display: flex;
                 flex-direction: column;
@@ -31,6 +29,39 @@ export class AICustomizeView extends LitElement {
                 resize: none;
                 overflow-y: auto;
                 min-height: 0;
+            }
+        `,
+        css`
+            textarea.control {
+                padding: 16px;
+                line-height: 1.7;
+                min-height: 140px;
+            }
+            .unified-page {
+                overflow-y: auto;
+            }
+        `,
+        brandStyles,
+        css`
+            .form-group.profile-row {
+                flex-direction: row;
+                align-items: center;
+                justify-content: space-between;
+                gap: 16px;
+            }
+            .profile-row select.control {
+                width: 280px;
+                max-width: 100%;
+            }
+            @media (max-width: 640px) {
+                .form-group.profile-row {
+                    flex-direction: column;
+                    align-items: stretch;
+                    gap: 7px;
+                }
+                .profile-row select.control {
+                    width: 100%;
+                }
             }
         `,
     ];
@@ -93,21 +124,19 @@ export class AICustomizeView extends LitElement {
         return html`
             <div class="unified-page">
                 <div class="unified-wrap">
-                    <div>
-                        <div class="page-title">AI Context</div>
-                    </div>
-
-                    <section class="surface">
+                    <section class="surface context-surface">
+                        <div class="surface-title">Customize your AI</div>
                         <div class="form-grid">
-                            <div class="form-group">
-                                <label class="form-label">Profile</label>
-                                <select class="control" .value=${this.selectedProfile} @change=${this._handleProfileChange}>
+                            <div class="form-group profile-row">
+                                <label class="form-label" for="ai-profile">Profile</label>
+                                <select id="ai-profile" class="control" .value=${this.selectedProfile} @change=${this._handleProfileChange}>
                                     ${profiles.map(profile => html`<option value=${profile.value}>${profile.label}</option>`)}
                                 </select>
                             </div>
                             <div class="form-group vertical">
-                                <label class="form-label">Custom Instructions</label>
+                                <label class="form-label" for="ai-context">Custom Instructions</label>
                                 <textarea
+                                    id="ai-context"
                                     class="control"
                                     placeholder="Resume details, role requirements, constraints..."
                                     .value=${this._context}
@@ -117,7 +146,6 @@ export class AICustomizeView extends LitElement {
                             </div>
                         </div>
                     </section>
-
                 </div>
             </div>
         `;

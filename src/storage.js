@@ -23,17 +23,23 @@ const DEFAULT_CREDENTIALS = {
 const DEFAULT_PREFERENCES = {
     customPrompt: '',
     providerMode: 'byok',
+    lastOpenedLocal: false,
     selectedProfile: 'interview',
     selectedLanguage: 'en-US',
     selectedScreenshotInterval: '5',
     selectedImageQuality: 'medium',
+    theme: 'dark',
     advancedMode: false,
     audioMode: 'speaker_only',
-    fontSize: 'medium',
-    backgroundTransparency: 0.8,
+    fontSize: 20,
+    backgroundTransparency: 0.95,
     googleSearchEnabled: false,
     localLlmModel: 'unsloth/Qwen3.5-4B-GGUF:Q4_K_M',
     whisperModel: 'tiny.en',
+    // Cloud start dialog, remembered between sessions.
+    meetingPlatform: '',
+    answerLength: 'normal',
+    bulletPoints: false,
 };
 
 const DEFAULT_KEYBINDS = null; // null means use system defaults
@@ -252,6 +258,13 @@ function getPreferences() {
     };
 
     preferences.whisperModel = legacyWhisperModels[preferences.whisperModel] || preferences.whisperModel;
+
+    // Migrate legacy string fontSize values ('small'/'medium'/'large') to numeric px
+    if (typeof preferences.fontSize === 'string' && !Number.isFinite(Number(preferences.fontSize))) {
+        const legacyFontSizes = { small: 16, medium: 20, large: 24 };
+        preferences.fontSize = legacyFontSizes[preferences.fontSize] || 20;
+    }
+
     return preferences;
 }
 
@@ -444,6 +457,11 @@ function saveSession(sessionId, data) {
         // Profile context - set once when session starts
         profile: data.profile || existingSession?.profile || null,
         customPrompt: data.customPrompt || existingSession?.customPrompt || null,
+        providerMode: data.providerMode || existingSession?.providerMode || null,
+        backendSessionId: data.backendSessionId || existingSession?.backendSessionId || null,
+        cloudUserId: data.cloudUserId || existingSession?.cloudUserId || null,
+        title: data.title || existingSession?.title || null,
+        sessionDetails: data.sessionDetails || existingSession?.sessionDetails || null,
         // Conversation data
         conversationHistory: data.conversationHistory || existingSession?.conversationHistory || [],
         screenAnalysisHistory: data.screenAnalysisHistory || existingSession?.screenAnalysisHistory || [],
@@ -480,6 +498,10 @@ function getAllSessions() {
                 if (data) {
                     return {
                         sessionId,
+                        providerMode: data.providerMode,
+                        backendSessionId: data.backendSessionId,
+                        cloudUserId: data.cloudUserId,
+                        title: data.title,
                         createdAt: data.createdAt,
                         lastUpdated: data.lastUpdated,
                         messageCount: data.conversationHistory?.length || 0,
@@ -529,6 +551,7 @@ function deleteAllSessions() {
 // ============ CLEAR ALL DATA ============
 
 function clearAllData() {
+    limitsCache = null;
     resetConfigDir();
     return true;
 }

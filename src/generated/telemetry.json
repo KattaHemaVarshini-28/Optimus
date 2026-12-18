@@ -1,0 +1,7 @@
+{
+    "backendApiUrl": "https://cheatingdaddy.com",
+    "posthogToken": "",
+    "posthogHost": "https://us.i.posthog.com",
+    "sentryDsn": "",
+    "updateRepo": ""
+}

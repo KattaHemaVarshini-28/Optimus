@@ -1,9 +1,10 @@
+const analytics = require('./analytics');
 const { GoogleGenAI, Modality } = require('@google/genai');
 const { BrowserWindow, ipcMain } = require('electron');
 const { spawn } = require('child_process');
 const { saveDebugAudio } = require('../audioUtils');
 const { getSystemPrompt } = require('./prompts');
-const { getAvailableModel, incrementLimitCount, getApiKey, getGroqApiKey, incrementCharUsage, getConfig } = require('../storage');
+const { getAvailableModel, incrementLimitCount, getApiKey, getGroqApiKey, incrementCharUsage, getConfig, getPreferences } = require('../storage');
 const { connectCloud, sendCloudAudio, sendCloudText, sendCloudImage, closeCloud, isCloudActive, setOnTurnComplete } = require('./cloud');
 const { startTransportLog, logTransportEvent, closeTransportLog } = require('./transportLogger');
 
@@ -213,11 +214,12 @@ function getCurrentSessionData() {
 async function getEnabledTools() {
     const tools = [];
 
-    // Check if Google Search is enabled (default: true)
-    const googleSearchEnabled = await getStoredSetting('googleSearchEnabled', 'true');
+    // Check if Google Search is enabled in preferences (default: false to avoid Gemini Live quota disconnects)
+    const prefs = getPreferences();
+    const googleSearchEnabled = prefs.googleSearchEnabled === true;
     console.log('Google Search enabled:', googleSearchEnabled);
 
-    if (googleSearchEnabled === 'true') {
+    if (googleSearchEnabled) {
         tools.push({ googleSearch: {} });
         console.log('Added Google Search tool');
     } else {
@@ -1043,11 +1045,13 @@ async function startMacOSAudioCapture(geminiSessionRef) {
     });
 
     systemAudioProc.on('close', code => {
+        if (code !== null && code !== 0) require('./diagnostics').record('capture_failure', { exitCode: code }, true);
         console.log('SystemAudioDump process closed with code:', code);
         systemAudioProc = null;
     });
 
     systemAudioProc.on('error', err => {
+        require('./diagnostics').record('capture_failure', {}, true);
         console.error('SystemAudioDump process error:', err);
         systemAudioProc = null;
     });
@@ -1157,26 +1161,81 @@ async function sendImageToGeminiHttp(base64Data, prompt) {
     }
 }
 
-function setupGeminiIpcHandlers(geminiSessionRef) {
+/** Start dialog choices for a Cloud session. Anything missing or invalid is left out; the server treats every field as optional. */
+function cleanSessionDetails(details) {
+    if (!details || typeof details !== 'object') return {};
+    const out = {};
+    if (['zoom', 'meet', 'teams', 'other'].includes(details.platform)) out.platform = details.platform;
+    if (['short', 'normal', 'long'].includes(details.answerLength)) out.answerLength = details.answerLength;
+    if (typeof details.bulletPoints === 'boolean') out.bulletPoints = details.bulletPoints;
+    if (typeof details.jobDescription === 'string' && details.jobDescription.trim())
+        out.jobDescription = details.jobDescription.trim().slice(0, 20000);
+    if (typeof details.resumeUploadId === 'string' && /^[a-f0-9-]{36}$/.test(details.resumeUploadId)) {
+        out.resumeUploadId = details.resumeUploadId;
+        if (typeof details.resumeFileName === 'string') out.resumeFileName = details.resumeFileName.slice(0, 160);
+    }
+    return out;
+}
+
+function setupGeminiIpcHandlers(geminiSessionRef, cloudAuth, getMainWindow) {
     // Store the geminiSessionRef globally for reconnection access
     global.geminiSessionRef = geminiSessionRef;
+    if (cloudAuth && getMainWindow) {
+        require('./cloud-screenshots').setupCloudScreenshots(cloudAuth, getMainWindow, () =>
+            currentProviderMode === 'cloud' && isCloudActive() ? currentSessionId : null
+        );
+    }
 
-    ipcMain.handle('initialize-cloud', async (event, token, profile, userContext) => {
+    ipcMain.handle('capture-screen-area', async () => {
         try {
-            currentProviderMode = 'cloud';
-            initializeNewSession(profile);
-            setOnTurnComplete((transcription, response) => {
-                saveConversationTurn(transcription, response);
+            const main = getMainWindow?.() || BrowserWindow.getAllWindows()[0];
+            if (!main || main.isDestroyed()) return { success: false, error: 'Window unavailable' };
+            const { takeScreenshot } = require('./screenshot-picker');
+            const { getCaptureMode } = require('./live-settings');
+            const theme = getPreferences().theme === 'light' ? 'light' : 'dark';
+            const capture = await takeScreenshot(main, theme, {
+                fullScreen: getCaptureMode() === 'full',
             });
-            sendToRenderer('session-initializing', true);
-            await connectCloud(token, profile, userContext);
-            sendToRenderer('session-initializing', false);
-            return true;
-        } catch (err) {
-            console.error('[Cloud] Init error:', err);
+            if (!capture) return { success: false, cancelled: true };
+            return { success: true, data: capture.bytes.toString('base64') };
+        } catch (error) {
+            console.error('Error capturing screen area:', error);
+            return { success: false, error: error.message };
+        }
+    });
+
+    ipcMain.handle('initialize-cloud', async (event, profile, audioMode, context = '', details = null) => {
+        const win = getMainWindow?.();
+        const expected = require('node:url').pathToFileURL(require('node:path').join(__dirname, '../index.html')).href;
+        if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame || event.senderFrame.url !== expected) {
+            return { success: false, error: 'Cloud is unavailable in this window.' };
+        }
+        try {
+            if (!['speaker_only', 'mic_only', 'both'].includes(audioMode)) throw new Error('Choose an audio input in Settings.');
+            currentProviderMode = 'cloud';
+            const token = await cloudAuth.accessToken();
+            if (!['interview', 'sales', 'meeting', 'presentation', 'negotiation', 'exam'].includes(profile))
+                throw new Error('Choose a valid meeting role.');
+            if (typeof context !== 'string' || context.length > 32000) throw new Error('AI context must be at most 32,000 characters.');
+            const sessionDetails = cleanSessionDetails(details);
+            // Meeting apps get the area picker by default; "Other" (e.g. a browser call) sends the whole screen.
+            require('./live-settings').setSessionCaptureMode(sessionDetails.platform === 'other' ? 'full' : 'select');
+            const backendSessionId = await connectCloud(token, audioMode, { role: profile, context, details: sessionDetails });
+            initializeNewSession(profile, context);
+            require('../storage').saveSession(currentSessionId, {
+                providerMode: 'cloud',
+                backendSessionId,
+                cloudUserId: cloudAuth.userId(),
+                profile,
+                customPrompt: context,
+                ...(Object.keys(sessionDetails).length ? { sessionDetails } : {}),
+            });
+            setOnTurnComplete((transcription, response) => saveConversationTurn(transcription, response));
+            return { success: true };
+        } catch (error) {
+            await closeCloud();
             currentProviderMode = 'byok';
-            sendToRenderer('session-initializing', false);
-            return false;
+            return { success: false, error: error.message || 'Could not start Cloud.', code: error.code };
         }
     });
 
@@ -1191,8 +1250,10 @@ function setupGeminiIpcHandlers(geminiSessionRef) {
     });
 
     ipcMain.handle('initialize-local', async (event, localLlmModel, whisperModel, profile, customPrompt) => {
+        analytics.capture('local_session_start_requested');
         currentProviderMode = 'local';
         const success = await getLocalAi().initializeLocalSession(localLlmModel, whisperModel, profile, customPrompt);
+        analytics.capture(success ? 'local_session_started' : 'local_session_start_failed');
         if (!success) {
             currentProviderMode = 'byok';
         }
@@ -1246,7 +1307,7 @@ function setupGeminiIpcHandlers(geminiSessionRef) {
         if (currentProviderMode === 'cloud') {
             try {
                 const pcmBuffer = Buffer.from(data, 'base64');
-                sendCloudAudio(pcmBuffer);
+                sendCloudAudio(pcmBuffer, 'mic');
                 return { success: true };
             } catch (error) {
                 console.error('Error sending cloud mic audio:', error);
@@ -1398,13 +1459,14 @@ function setupGeminiIpcHandlers(geminiSessionRef) {
             stopMacOSAudioCapture();
 
             if (currentProviderMode === 'cloud') {
-                closeCloud();
+                await closeCloud();
                 currentProviderMode = 'byok';
                 closeTransportLog();
                 return { success: true };
             }
 
             if (currentProviderMode === 'local') {
+                analytics.capture('local_session_ended');
                 getLocalAi().closeLocalSession();
                 currentProviderMode = 'byok';
                 closeTransportLog();

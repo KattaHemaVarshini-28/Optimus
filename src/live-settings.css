@@ -1,0 +1,131 @@
+* {
+    box-sizing: border-box;
+}
+body {
+    margin: 0;
+    padding: 14px 16px;
+    height: 236px;
+    background: #fcfbff;
+    color: #242033;
+    border: 1px solid #d9d5e5;
+    border-radius: 16px;
+    font:
+        13px -apple-system,
+        BlinkMacSystemFont,
+        sans-serif;
+    user-select: none;
+}
+header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 14px;
+}
+button {
+    border: 0;
+    background: transparent;
+    color: #645d78;
+    font-size: 22px;
+    line-height: 20px;
+    cursor: pointer;
+    border-radius: 5px;
+}
+button:hover {
+    background: #ece8f5;
+}
+.control {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 7px;
+    margin-top: 12px;
+}
+output {
+    font-variant-numeric: tabular-nums;
+    color: #645d78;
+}
+input {
+    grid-column: 1 / -1;
+    width: 100%;
+    margin: 0;
+    accent-color: #1648e5;
+    cursor: pointer;
+}
+.status {
+    margin: 0 8px 0 auto;
+    color: #c2412d;
+    font-size: 11px;
+}
+p {
+    color: #777085;
+    font-size: 11px;
+    margin: 13px 0 0;
+}
+:focus-visible {
+    outline: 2px solid #1648e5;
+    outline-offset: 3px;
+}
+
+:root[data-theme='dark'] {
+    color-scheme: dark;
+}
+:root[data-theme='dark'] input {
+    accent-color: #e4ff00;
+}
+:root[data-theme='dark'] :focus-visible {
+    outline-color: #e4ff00;
+}
+:root[data-theme='dark'] body {
+    background: #111113;
+    color: #eeeeee;
+    border-color: #2c2c32;
+}
+:root[data-theme='dark'] button,
+:root[data-theme='dark'] output,
+:root[data-theme='dark'] p {
+    color: #b4b4be;
+}
+:root[data-theme='dark'] button:hover {
+    background: #1e1e23;
+}
+
+.theme-control {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+.theme-options {
+    display: flex;
+    gap: 4px;
+}
+button:is(.theme-choice, .capture-choice) {
+    white-space: nowrap;
+    padding: 4px 10px;
+    font-size: 12px;
+    border: 1px solid #d9d5e5;
+    color: #242033;
+    background: transparent;
+}
+:root[data-theme='dark'] button:is(.theme-choice, .capture-choice) {
+    color: #eeeeee;
+    border-color: #2e2e34;
+}
+button:is(.theme-choice, .capture-choice)[aria-pressed='true'] {
+    background: linear-gradient(180deg, #3569f7 0%, #1648e5 54%, #0d32ad 100%);
+    border-color: #0c2c99;
+    color: #ffffff;
+    font-weight: 700;
+}
+:root[data-theme='dark'] button:is(.theme-choice, .capture-choice)[aria-pressed='true'] {
+    background: linear-gradient(180deg, #f7ff5c 0%, #e4ff00 54%, #c4dc00 100%);
+    border-color: #b8ce00;
+    color: #03050a;
+    font-weight: 700;
+}
+
+.capture-control {
+    margin-top: 12px;
+}
+:root[data-theme='dark'] .status {
+    color: #ff8a73;
+}

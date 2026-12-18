@@ -1,3 +1,6 @@
+import '../views/PermissionGate.js';
+import { brandStyles } from '../brandStyles.js';
+import { DEFAULT_DASHBOARD_URL, formatMinutes, isBillingErrorCode } from '../billingUtils.js';
 import { html, css, LitElement } from '../../assets/lit-core-2.7.4.min.js';
 import { MainView } from '../views/MainView.js';
 import { CustomizeView } from '../views/CustomizeView.js';
@@ -7,367 +10,618 @@ import { AssistantView } from '../views/AssistantView.js';
 import { OnboardingView } from '../views/OnboardingView.js';
 import { AICustomizeView } from '../views/AICustomizeView.js';
 import { FeedbackView } from '../views/FeedbackView.js';
+import '../views/StartSessionDialog.js';
 
 export class CheatingDaddyApp extends LitElement {
-    static styles = css`
-        * {
-            box-sizing: border-box;
-            font-family: var(--font);
-            margin: 0;
-            padding: 0;
-            cursor: default;
-            user-select: none;
-        }
-
-        :host {
-            display: block;
-            width: 100%;
-            height: 100vh;
-            overflow: hidden;
-            border-radius: 12px;
-            background: var(--bg-app);
-            color: var(--text-primary);
-        }
-
-        /* ── Full app shell: top bar + sidebar/content ── */
-
-        .app-shell {
-            display: flex;
-            height: calc(100vh - 2px);
-            margin: 1px;
-            overflow: hidden;
-            border: 2px solid rgba(255, 255, 255, 0.18);
-            border-radius: 11px;
-        }
-
-        .top-drag-bar {
-            position: fixed;
-            top: 0;
-            left: 0;
-            right: 0;
-            z-index: 9999;
-            display: flex;
-            align-items: center;
-            height: 38px;
-            background: transparent;
-        }
-
-        .drag-region {
-            flex: 1;
-            height: 100%;
-            -webkit-app-region: drag;
-        }
-
-        .top-drag-bar.hidden {
-            display: none;
-        }
-
-        .traffic-lights {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            padding: 0 var(--space-md);
-            height: 100%;
-            -webkit-app-region: no-drag;
-        }
-
-        .traffic-light {
-            width: 12px;
-            height: 12px;
-            border-radius: 50%;
-            border: none;
-            cursor: pointer;
-            padding: 0;
-            transition: opacity 0.15s ease;
-        }
-
-        .traffic-light:hover {
-            opacity: 0.8;
-        }
-
-        .traffic-light.close {
-            background: #ff5f57;
-        }
-
-        .traffic-light.minimize {
-            background: #febc2e;
-        }
-
-        .traffic-light.maximize {
-            background: #28c840;
-        }
-
-        .sidebar {
-            width: var(--sidebar-width);
-            min-width: var(--sidebar-width);
-            background: var(--bg-surface);
-            border-right: 1px solid var(--border);
-            display: flex;
-            flex-direction: column;
-            padding: 42px 0 var(--space-md) 0;
-            transition:
-                width var(--transition),
-                min-width var(--transition),
-                opacity var(--transition);
-        }
-
-        .sidebar.hidden {
-            width: 0;
-            min-width: 0;
-            padding: 0;
-            overflow: hidden;
-            border-right: none;
-            opacity: 0;
-        }
-
-        .sidebar-brand {
-            padding: var(--space-sm) var(--space-lg);
-            padding-top: var(--space-md);
-            margin-bottom: var(--space-lg);
-        }
-
-        .sidebar-brand h1 {
-            font-size: var(--font-size-sm);
-            font-weight: var(--font-weight-semibold);
-            color: var(--text-primary);
-            letter-spacing: -0.01em;
-        }
-
-        .sidebar-nav {
-            flex: 1;
-            display: flex;
-            flex-direction: column;
-            gap: var(--space-xs);
-            padding: 0 var(--space-sm);
-            -webkit-app-region: no-drag;
-        }
-
-        .nav-item {
-            display: flex;
-            align-items: center;
-            gap: var(--space-sm);
-            padding: var(--space-sm) var(--space-md);
-            border-radius: var(--radius-md);
-            color: var(--text-secondary);
-            font-size: var(--font-size-sm);
-            font-weight: var(--font-weight-medium);
-            cursor: pointer;
-            transition:
-                color var(--transition),
-                background var(--transition);
-            border: none;
-            background: none;
-            width: 100%;
-            text-align: left;
-        }
-
-        .nav-item:hover {
-            color: var(--text-primary);
-            background: var(--bg-hover);
-        }
-
-        .nav-item.active {
-            color: var(--text-primary);
-            background: var(--bg-elevated);
-        }
-
-        .nav-item svg {
-            width: 20px;
-            height: 20px;
-            flex-shrink: 0;
-        }
-
-        .sidebar-footer {
-            padding: var(--space-sm);
-            margin-top: var(--space-sm);
-            -webkit-app-region: no-drag;
-        }
-
-        .update-btn {
-            display: flex;
-            align-items: center;
-            gap: var(--space-sm);
-            width: 100%;
-            padding: var(--space-sm) var(--space-md);
-            border-radius: var(--radius-md);
-            border: 1px solid rgba(239, 68, 68, 0.2);
-            background: rgba(239, 68, 68, 0.08);
-            color: var(--danger);
-            font-size: var(--font-size-sm);
-            font-weight: var(--font-weight-medium);
-            cursor: pointer;
-            text-align: left;
-            transition:
-                background var(--transition),
-                border-color var(--transition);
-            animation: update-wobble 5s ease-in-out infinite;
-        }
-
-        .update-btn:hover {
-            background: rgba(239, 68, 68, 0.14);
-            border-color: rgba(239, 68, 68, 0.35);
-        }
-
-        @keyframes update-wobble {
-            0%,
-            90%,
-            100% {
-                transform: rotate(0deg);
+    static styles = [
+        css`
+            div,
+            nav,
+            button,
+            h1,
+            span {
+                box-sizing: border-box;
+                font-family: var(--font);
+                margin: 0;
+                padding: 0;
+                cursor: default;
+                user-select: none;
             }
-            92% {
-                transform: rotate(-2deg);
+
+            :host {
+                display: block;
+                width: 100%;
+                height: 100vh;
+                overflow: hidden;
+                border-radius: 16px;
+                background: transparent;
+                color: var(--text-primary);
             }
-            94% {
-                transform: rotate(2deg);
+
+            /* ── Full app shell: top navigation and content ── */
+
+            .app-shell {
+                background: var(--neutral-ffffff, #ffffff);
+                display: flex;
+                flex-direction: column;
+                height: calc(100vh - 2px);
+                margin: 1px;
+                overflow: hidden;
+                border: 2px solid rgba(255, 255, 255, 0.18);
+                border-radius: 16px;
             }
-            96% {
-                transform: rotate(-1.5deg);
+
+            .drag-region {
+                flex: 1;
+                height: 100%;
+                -webkit-app-region: no-drag;
             }
-            98% {
-                transform: rotate(1.5deg);
+
+            .window-controls {
+                position: absolute;
+                right: 12px;
+                top: 8px;
+                bottom: 0;
+                display: flex;
+                align-items: center;
+                gap: 8px;
+                z-index: 20;
+                -webkit-app-region: no-drag;
             }
-        }
 
-        .update-btn svg {
-            width: 20px;
-            height: 20px;
-            flex-shrink: 0;
-        }
+            .update-status-wrap {
+                position: relative;
+                display: inline-flex;
+                align-items: center;
+            }
 
-        .version-text {
-            font-size: var(--font-size-xs);
-            color: var(--text-muted);
-            padding: var(--space-xs) var(--space-md);
-        }
+            .update-loader-btn {
+                width: 38px;
+                height: 38px;
+                border-radius: 50%;
+                border: 1px solid var(--neutral-cfcfd7, #cfcfd7);
+                background: linear-gradient(var(--neutral-ffffff, #ffffff), var(--neutral-eeeef2, #eeeef2));
+                box-shadow:
+                    inset 0 1px #fff,
+                    0 2px 3px #1717170c;
+                color: var(--neutral-555555, #555555);
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                flex-shrink: 0;
+            }
 
-        /* ── Main content area ── */
+            :host-context([data-theme='dark']) .update-loader-btn {
+                background: linear-gradient(180deg, #1b1b1f, #131317);
+                border-color: #2c2c32;
+                color: #d4d4dc;
+                box-shadow:
+                    inset 0 1px 0 #ffffff0d,
+                    inset 0 -1px 0 #00000040,
+                    0 2px 3px #00000045;
+            }
 
-        .content {
-            flex: 1;
-            overflow: hidden;
-            display: flex;
-            flex-direction: column;
-            background: var(--bg-app);
-        }
+            .update-spinner {
+                width: 15px;
+                height: 15px;
+                border: 2px solid currentColor;
+                border-right-color: transparent;
+                border-radius: 50%;
+                animation: update-spin 0.8s linear infinite;
+            }
 
-        /* Live mode top bar */
-        .live-bar {
-            position: relative;
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            padding: 0 var(--space-md);
-            background: var(--bg-surface);
-            border-bottom: 1px solid var(--border);
-            height: 36px;
-            -webkit-app-region: drag;
-        }
+            @keyframes update-spin {
+                to {
+                    transform: rotate(360deg);
+                }
+            }
 
-        .live-bar-left {
-            display: flex;
-            align-items: center;
-            -webkit-app-region: no-drag;
-            z-index: 1;
-        }
+            @media (prefers-reduced-motion: reduce) {
+                .update-spinner {
+                    animation-duration: 2.4s;
+                }
+            }
 
-        .live-bar-back {
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            color: var(--text-muted);
-            cursor: pointer;
-            background: none;
-            border: none;
-            padding: var(--space-xs);
-            border-radius: var(--radius-sm);
-            transition: color var(--transition);
-        }
+            .update-restart-btn {
+                height: 38px;
+                padding: 0 12px;
+                border-radius: 99px;
+                border: 1px solid transparent;
+                background: var(--accent, #4f46e5);
+                color: #ffffff;
+                font-size: 12px;
+                font-weight: 600;
+                display: inline-flex;
+                align-items: center;
+                gap: 6px;
+                white-space: nowrap;
+                cursor: pointer;
+                transition: filter 0.15s ease;
+            }
 
-        .live-bar-back:hover {
-            color: var(--text-primary);
-        }
+            .update-restart-btn:hover {
+                filter: brightness(1.08);
+            }
 
-        .live-bar-back svg {
-            width: 14px;
-            height: 14px;
-        }
+            :host-context([data-theme='dark']) .update-restart-btn {
+                background: linear-gradient(180deg, #f7ff5c 0%, #e4ff00 54%, #c4dc00 100%);
+                border: 0;
+                color: #03050a;
+                font-weight: 700;
+                box-shadow:
+                    inset 0 1px 0 rgba(255, 255, 255, 0.7),
+                    0 0 20px -6px rgba(228, 255, 0, 0.65);
+            }
 
-        .live-bar-center {
-            position: absolute;
-            left: 50%;
-            transform: translateX(-50%);
-            font-size: var(--font-size-xs);
-            color: var(--text-muted);
-            font-weight: var(--font-weight-medium);
-            white-space: nowrap;
-            pointer-events: none;
-        }
+            .update-tooltip {
+                position: absolute;
+                top: calc(100% + 8px);
+                right: 0;
+                padding: 6px 10px;
+                border-radius: 8px;
+                background: #17171c;
+                color: #f4f4f6;
+                border: 1px solid rgba(255, 255, 255, 0.12);
+                font-size: 12px;
+                font-weight: 500;
+                line-height: 1.2;
+                white-space: nowrap;
+                pointer-events: none;
+                opacity: 0;
+                transition: opacity 0.14s ease;
+                box-shadow: 0 8px 20px rgba(0, 0, 0, 0.24);
+                z-index: 10000;
+            }
 
-        .live-bar-right {
-            display: flex;
-            align-items: center;
-            gap: var(--space-md);
-            -webkit-app-region: no-drag;
-            z-index: 1;
-        }
+            .update-status-wrap:hover .update-tooltip,
+            .update-status-wrap:focus-within .update-tooltip,
+            .update-status-wrap:focus-visible .update-tooltip {
+                opacity: 1;
+            }
 
-        .live-bar-text {
-            font-size: var(--font-size-xs);
-            color: var(--text-muted);
-            font-family: var(--font-mono);
-            white-space: nowrap;
-        }
+            @media (max-width: 940px) {
+                .update-restart-btn {
+                    width: 38px;
+                    padding: 0;
+                    justify-content: center;
+                }
+                .update-restart-label {
+                    display: none;
+                }
+            }
 
-        .live-bar-text.clickable {
-            cursor: pointer;
-            transition: color var(--transition);
-        }
+            .version-text {
+                font-size: var(--font-size-xs);
+                color: var(--text-muted);
+                padding: var(--space-xs) var(--space-md);
+            }
 
-        .live-bar-text.clickable:hover {
-            color: var(--text-primary);
-        }
+            /* ── Main content area ── */
 
-        /* Content inner */
-        .content-inner {
-            flex: 1;
-            overflow-y: auto;
-            overflow-x: hidden;
-        }
+            .content {
+                flex: 1;
+                min-height: 0;
+                overflow: hidden;
+                display: flex;
+                flex-direction: column;
+                background: var(--neutral-ffffff, #ffffff);
+            }
 
-        .content-inner.live {
-            overflow: hidden;
-            display: flex;
-            flex-direction: column;
-        }
+            .app-shell.live {
+                background: var(--bg-app);
+            }
+            .app-shell.live .content,
+            .app-shell.live .live-bar {
+                background: transparent;
+            }
 
-        /* Onboarding fills everything */
-        .fullscreen {
-            position: fixed;
-            inset: 0;
-            z-index: 100;
-            background: var(--bg-app);
-        }
+            /* Live mode top bar */
+            .live-bar {
+                position: relative;
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                padding: 0 var(--space-md);
+                background: var(--bg-surface);
+                border-bottom: 1px solid var(--border);
+                height: 36px;
+                -webkit-app-region: drag;
+            }
 
-        ::-webkit-scrollbar {
-            width: 6px;
-            height: 6px;
-        }
+            .live-bar-left {
+                display: flex;
+                align-items: center;
+                -webkit-app-region: drag;
+                z-index: 1;
+            }
 
-        ::-webkit-scrollbar-track {
-            background: transparent;
-        }
+            .live-bar-back {
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                color: var(--text-muted);
+                cursor: pointer;
+                background: none;
+                border: none;
+                padding: var(--space-xs);
+                border-radius: var(--radius-sm);
+                transition: color var(--transition);
+            }
 
-        ::-webkit-scrollbar-thumb {
-            background: var(--border-strong);
-            border-radius: 3px;
-        }
+            .live-bar-back:hover {
+                color: var(--text-primary);
+            }
 
-        ::-webkit-scrollbar-thumb:hover {
-            background: #444444;
-        }
-    `;
+            .live-bar-back svg {
+                width: 14px;
+                height: 14px;
+            }
+
+            .live-brand {
+                margin-left: 8px;
+                font-family: 'Bangers', sans-serif;
+                font-size: 22px;
+                font-weight: 400;
+                line-height: 1;
+                color: var(--text-primary);
+                white-space: nowrap;
+                -webkit-app-region: drag;
+            }
+
+            .live-bar-right {
+                display: flex;
+                align-items: center;
+                gap: var(--space-md);
+                -webkit-app-region: drag;
+                z-index: 1;
+            }
+
+            .live-bar button,
+            .live-bar button svg,
+            .live-bar button svg * {
+                -webkit-app-region: no-drag;
+            }
+
+            .live-bar button svg {
+                pointer-events: none;
+            }
+
+            .live-bar-text {
+                font-size: var(--font-size-xs);
+                color: var(--text-muted);
+                font-family: var(--font-mono);
+                white-space: nowrap;
+            }
+
+            .live-bar-text.clickable {
+                cursor: pointer;
+                transition: color var(--transition);
+            }
+
+            .live-bar-text.clickable:hover {
+                color: var(--text-primary);
+            }
+
+            /* Content inner */
+            .content-inner {
+                flex: 1;
+                min-height: 0;
+                overflow-y: auto;
+                overflow-x: hidden;
+            }
+
+            .content-inner.live {
+                overflow: hidden;
+                display: flex;
+                flex-direction: column;
+            }
+
+            /* Onboarding fills everything */
+            .fullscreen {
+                position: fixed;
+                inset: 0;
+                z-index: 100;
+                background: var(--neutral-ffffff, #ffffff);
+                border-radius: 16px;
+                overflow: hidden;
+            }
+
+            ::-webkit-scrollbar {
+                width: 6px;
+                height: 6px;
+            }
+
+            ::-webkit-scrollbar-track {
+                background: transparent;
+            }
+
+            ::-webkit-scrollbar-thumb {
+                background: var(--border-strong);
+                border-radius: 3px;
+            }
+
+            ::-webkit-scrollbar-thumb:hover {
+                background: var(--neutral-444444, #444444);
+            }
+        `,
+        css`
+            .app-shell,
+            .fullscreen {
+                border: 1px solid rgba(23, 23, 37, 0.16);
+                box-shadow:
+                    inset 0 1px 0 rgba(255, 255, 255, 0.75),
+                    inset 0 -1px 0 rgba(23, 23, 37, 0.06);
+            }
+            .app-shell {
+                position: relative;
+                margin: 0;
+                height: 100vh;
+            }
+            .app-shell::before,
+            .fullscreen::before {
+                content: '';
+                position: absolute;
+                inset: 0;
+                border-radius: inherit;
+                padding: 1px;
+                background: linear-gradient(
+                    142deg,
+                    rgba(255, 255, 255, 0.6) 0%,
+                    rgba(23, 23, 37, 0.1) 32%,
+                    rgba(23, 23, 37, 0.08) 68%,
+                    rgba(23, 23, 37, 0.14) 100%
+                );
+                -webkit-mask:
+                    linear-gradient(#fff 0 0) content-box,
+                    linear-gradient(#fff 0 0);
+                -webkit-mask-composite: xor;
+                mask:
+                    linear-gradient(#fff 0 0) content-box,
+                    linear-gradient(#fff 0 0);
+                mask-composite: exclude;
+                pointer-events: none;
+                z-index: 9999;
+            }
+            :host-context([data-theme='dark']) .app-shell,
+            :host-context([data-theme='dark']) .fullscreen {
+                border: 1px solid rgba(255, 255, 255, 0.1);
+                box-shadow:
+                    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+                    inset 0 -1px 0 rgba(0, 0, 0, 0.45);
+            }
+            :host-context([data-theme='dark']) .app-shell::before,
+            :host-context([data-theme='dark']) .fullscreen::before {
+                background: linear-gradient(
+                    142deg,
+                    rgba(255, 255, 255, 0.22) 0%,
+                    rgba(255, 255, 255, 0.09) 28%,
+                    rgba(255, 255, 255, 0.04) 60%,
+                    rgba(180, 215, 255, 0.13) 100%
+                );
+            }
+            .version-text {
+                font-family: var(--font-mono);
+            }
+            .live-bar {
+                border-bottom: 1px solid var(--border);
+            }
+            .content-inner {
+                min-width: 0;
+            }
+        `,
+        brandStyles,
+        css`
+            .top-navigation {
+                position: relative;
+                z-index: 20;
+                display: flex;
+                align-items: center;
+                gap: 20px;
+                padding: 8px 84px 0;
+                -webkit-app-region: no-drag;
+                background: var(--neutral-ffffff, #ffffff);
+                flex-shrink: 0;
+            }
+            .app-shell.cloud-home {
+                background: var(--neutral-ffffff, #ffffff);
+            }
+            .app-shell.cloud-home .top-navigation,
+            .app-shell.cloud-home .content {
+                background: transparent;
+            }
+            .navigation-meta {
+                position: absolute;
+                right: 20px;
+                top: 58px;
+                z-index: 10000;
+                -webkit-app-region: no-drag;
+            }
+
+            .navigation-scroll {
+                text-align: center;
+                flex: 1;
+                overflow-x: auto;
+                min-width: 0;
+                padding: 4px 0;
+                -webkit-app-region: no-drag;
+            }
+            .segments {
+                --brand-indigo: var(--accent);
+                --brand-surface: #f2f2f2;
+                font:
+                    15px/1.6 Geist,
+                    Arial,
+                    sans-serif;
+                white-space: nowrap;
+            }
+            .segments button {
+                all: revert;
+                box-sizing: border-box;
+                font: inherit;
+                cursor: pointer;
+                color: inherit;
+            }
+            .segments button:focus-visible {
+                outline: 2px solid var(--brand-indigo);
+                outline-offset: 4px;
+            }
+            /* Copied verbatim from web/assets/brand.css: Selection and toggle. */
+            .segments {
+                display: inline-flex;
+                gap: 4px;
+                background: var(--brand-surface);
+                padding: 4px;
+                border-radius: 99px;
+            }
+            .segments button {
+                border: 0;
+                border-radius: 99px;
+                background: none;
+                padding: 8px 18px;
+                font-size: 12px;
+            }
+            .segments button[aria-pressed='true'] {
+                background: var(--neutral-ffffff, #ffffff);
+                box-shadow: 0 1px 4px #00000015;
+                color: var(--brand-indigo);
+            }
+            .segments {
+                background: linear-gradient(180deg, var(--neutral-dedee3, #dedee3), var(--neutral-ededf0, #ededf0));
+                border: 1px solid var(--neutral-d0d0d7, #d0d0d7);
+                box-shadow:
+                    inset 0 2px 4px #17171716,
+                    0 1px 0 #fff;
+                padding: 5px;
+            }
+            .segments button {
+                border: 1px solid transparent;
+                color: var(--neutral-616168, #616168);
+                transition:
+                    box-shadow 0.15s,
+                    background 0.15s,
+                    color 0.15s;
+            }
+            .segments button[aria-pressed='true'] {
+                background: linear-gradient(
+                    180deg,
+                    var(--neutral-ffffff, #ffffff) 0%,
+                    var(--neutral-f7f7f9, #f7f7f9) 48%,
+                    var(--neutral-e5e5eb, #e5e5eb) 51%,
+                    var(--neutral-f5f5f8, #f5f5f8) 100%
+                );
+                border-color: var(--neutral-c5c5d0, #c5c5d0);
+                box-shadow:
+                    inset 0 1px 0 #fff,
+                    0 1px 2px #17171720,
+                    0 3px 6px -3px #17171730;
+                color: var(--brand-indigo);
+                text-shadow: 0 1px 0 #fff;
+            }
+            @media (max-width: 760px) {
+                .top-navigation {
+                    padding: 8px 84px 0;
+                    gap: 10px;
+                }
+            }
+        `,
+        css`
+            .context-dialog {
+                box-sizing: border-box;
+                width: min(680px, calc(100% - 32px));
+                max-height: calc(100% - 32px);
+                overflow: auto;
+                padding: 28px;
+                border: 1px solid var(--neutral-d7d5e4, #d7d5e4);
+                border-radius: 18px;
+                color: var(--neutral-171717, #171717);
+                background: linear-gradient(var(--neutral-ffffff, #ffffff), var(--neutral-fafafa, #fafafa));
+                box-shadow: 0 20px 60px #0003;
+                -webkit-app-region: no-drag;
+            }
+            .context-dialog::backdrop {
+                background: #17172566;
+            }
+            .context-dialog h2 {
+                margin: 0 0 20px;
+                font-size: 22px;
+                font-weight: 500;
+            }
+            .context-dialog textarea {
+                box-sizing: border-box;
+                width: 100%;
+                height: 360px;
+                resize: none;
+            }
+            .context-dialog p {
+                font-size: 13px;
+                line-height: 1.6;
+                color: var(--neutral-666666, #666666);
+            }
+            .context-dialog .context-actions {
+                display: flex;
+                justify-content: space-between;
+                gap: 16px;
+                margin-top: 24px;
+            }
+            .context-dialog button.context-cancel {
+                background: none;
+                border: 0;
+                box-shadow: none;
+                text-shadow: none;
+                padding: 6px 0;
+            }
+            .context-dialog .context-error {
+                color: #b42318;
+            }
+            .live-billing-pill {
+                font-size: 11px;
+                font-family: var(--font-mono);
+                color: var(--text-muted);
+                white-space: nowrap;
+            }
+            .live-billing-pill.warning {
+                color: #b45309;
+            }
+            .live-banner {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 10px;
+                padding: 8px 14px;
+                font-size: 12px;
+                border-bottom: 1px solid var(--border);
+                flex-shrink: 0;
+                flex-wrap: wrap;
+            }
+            .live-banner.warning {
+                background: #fef3c7;
+                color: #92400e;
+            }
+            .live-banner.ended {
+                background: #fee2e2;
+                color: #991b1b;
+            }
+            .live-banner-actions {
+                display: flex;
+                align-items: center;
+                gap: 8px;
+            }
+            .live-banner button {
+                border: 1px solid currentColor;
+                border-radius: 99px;
+                background: transparent;
+                color: inherit;
+                font-size: 11px;
+                padding: 3px 10px;
+                cursor: pointer;
+            }
+        `,
+    ];
 
     static properties = {
+        _contextDraft: { state: true },
+        _contextSaving: { state: true },
+        _contextError: { state: true },
         currentView: { type: String },
         statusText: { type: String },
         startTime: { type: Number },
@@ -385,9 +639,13 @@ export class CheatingDaddyApp extends LitElement {
         _awaitingNewResponse: { state: true },
         shouldAnimateResponse: { type: Boolean },
         _storageLoaded: { state: true },
-        _updateAvailable: { state: true },
+        _cloudHomeSelected: { state: true },
         _whisperDownloading: { state: true },
         _localAiDownloadProgress: { state: true },
+        _autoUpdateState: { state: true },
+        _liveBilling: { state: true },
+        _liveBillingWarning: { state: true },
+        _sessionEndedInfo: { state: true },
     };
 
     constructor() {
@@ -410,37 +668,17 @@ export class CheatingDaddyApp extends LitElement {
         this._currentResponseIsComplete = true;
         this.shouldAnimateResponse = false;
         this._storageLoaded = false;
+        this._cloudHomeSelected = false;
         this._timerInterval = null;
-        this._updateAvailable = false;
         this._whisperDownloading = false;
         this._localAiDownloadProgress = { active: false, label: '', percentage: null };
-        this._localVersion = '';
+        this._autoUpdateState = { status: 'idle', releaseName: null };
+        this._liveBilling = null;
+        this._liveBillingWarning = null;
+        this._sessionEndedInfo = null;
+        this._dashboardUrl = DEFAULT_DASHBOARD_URL;
 
         this._loadFromStorage();
-        this._checkForUpdates();
-    }
-
-    async _checkForUpdates() {
-        try {
-            this._localVersion = await cheatingDaddy.getVersion();
-            this.requestUpdate();
-
-            const res = await fetch('https://raw.githubusercontent.com/sohzm/cheating-daddy/refs/heads/master/package.json');
-            if (!res.ok) return;
-            const remote = await res.json();
-            const remoteVersion = remote.version;
-
-            const toNum = v => v.split('.').map(Number);
-            const [rMaj, rMin, rPatch] = toNum(remoteVersion);
-            const [lMaj, lMin, lPatch] = toNum(this._localVersion);
-
-            if (rMaj > lMaj || (rMaj === lMaj && rMin > lMin) || (rMaj === lMaj && rMin === lMin && rPatch > lPatch)) {
-                this._updateAvailable = true;
-                this.requestUpdate();
-            }
-        } catch (e) {
-            // silently ignore
-        }
     }
 
     async _loadFromStorage() {
@@ -468,6 +706,13 @@ export class CheatingDaddyApp extends LitElement {
 
         if (window.require) {
             const { ipcRenderer } = window.require('electron');
+            ipcRenderer.on('cloud-response', (_, response) => this.handleCloudResponse(response));
+            ipcRenderer.on('cloud-billing-update', (_, billing) => {
+                this._liveBilling = billing;
+            });
+            ipcRenderer.on('cloud-billing-warning', (_, warning) => {
+                this._liveBillingWarning = warning;
+            });
             ipcRenderer.on('new-response', (_, response) => this.addNewResponse(response));
             ipcRenderer.on('update-response', (_, response) => this.updateCurrentResponse(response));
             ipcRenderer.on('update-status', (_, status) => this.setStatus(status));
@@ -481,6 +726,15 @@ export class CheatingDaddyApp extends LitElement {
             ipcRenderer.on('local-ai-download-progress', (_, progress) => {
                 this._localAiDownloadProgress = progress;
             });
+            ipcRenderer.on('auto-update-state', (_, state) => {
+                this._autoUpdateState = state || { status: 'idle', releaseName: null };
+            });
+            ipcRenderer
+                .invoke('get-auto-update-state')
+                .then(state => {
+                    if (state && typeof state === 'object') this._autoUpdateState = state;
+                })
+                .catch(() => {});
         }
     }
 
@@ -489,6 +743,9 @@ export class CheatingDaddyApp extends LitElement {
         this._stopTimer();
         if (window.require) {
             const { ipcRenderer } = window.require('electron');
+            ipcRenderer.removeAllListeners('cloud-response');
+            ipcRenderer.removeAllListeners('cloud-billing-update');
+            ipcRenderer.removeAllListeners('cloud-billing-warning');
             ipcRenderer.removeAllListeners('new-response');
             ipcRenderer.removeAllListeners('update-response');
             ipcRenderer.removeAllListeners('update-status');
@@ -496,6 +753,7 @@ export class CheatingDaddyApp extends LitElement {
             ipcRenderer.removeAllListeners('reconnect-failed');
             ipcRenderer.removeAllListeners('whisper-downloading');
             ipcRenderer.removeAllListeners('local-ai-download-progress');
+            ipcRenderer.removeAllListeners('auto-update-state');
         }
     }
 
@@ -535,6 +793,20 @@ export class CheatingDaddyApp extends LitElement {
         }
     }
 
+    handleCloudResponse({ id, text }) {
+        this._cloudResponseIndexes ??= new Map();
+        let index = this._cloudResponseIndexes.get(id);
+        if (index === undefined) {
+            index = this.responses.length;
+            this._cloudResponseIndexes.set(id, index);
+            this.addNewResponse(text);
+        } else {
+            const responses = [...this.responses];
+            responses[index] = text;
+            this.responses = responses;
+        }
+    }
+
     addNewResponse(response) {
         const wasOnLatest = this.currentResponseIndex === this.responses.length - 1;
         this.responses = [...this.responses, response];
@@ -561,6 +833,17 @@ export class CheatingDaddyApp extends LitElement {
         this.requestUpdate();
     }
 
+    handleCloudSessionEnded({ message, code }) {
+        this.sessionActive = false;
+        this._stopTimer();
+        this._liveBillingWarning = null;
+        this._sessionEndedInfo = {
+            message: message || 'Cloud session ended.',
+            code: code || 'disconnected',
+        };
+        this.requestUpdate();
+    }
+
     async handleClose() {
         if (this.currentView === 'assistant') {
             cheatingDaddy.stopCapture();
@@ -569,6 +852,9 @@ export class CheatingDaddyApp extends LitElement {
                 await ipcRenderer.invoke('close-session');
             }
             this.sessionActive = false;
+            this._liveBilling = null;
+            this._liveBillingWarning = null;
+            this._sessionEndedInfo = null;
             this._stopTimer();
             this.currentView = 'main';
         } else {
@@ -577,6 +863,40 @@ export class CheatingDaddyApp extends LitElement {
                 await ipcRenderer.invoke('quit-application');
             }
         }
+    }
+
+    async _installDownloadedUpdate() {
+        if (window.require) {
+            const { ipcRenderer } = window.require('electron');
+            await ipcRenderer.invoke('install-downloaded-update');
+        }
+    }
+
+    _startHeaderDrag(event) {
+        if (event.button !== 0 || event.target.closest('.navigation-meta, .window-controls')) return;
+        this._headerDragged = false;
+        this._headerDrag = { x: event.screenX, y: event.screenY, pointerId: event.pointerId, target: event.target };
+        // Capture on the original tab so a click without movement still activates it.
+        event.target.setPointerCapture(event.pointerId);
+        if (window.require) window.require('electron').ipcRenderer.send('window-drag-start');
+    }
+
+    _moveHeaderDrag(event) {
+        if (!this._headerDrag || event.pointerId !== this._headerDrag.pointerId) return;
+        if (Math.hypot(event.screenX - this._headerDrag.x, event.screenY - this._headerDrag.y) >= 4) this._headerDragged = true;
+        if (this._headerDragged && window.require) window.require('electron').ipcRenderer.send('window-drag-move');
+    }
+
+    _endHeaderDrag(event) {
+        if (!this._headerDrag || event.pointerId !== this._headerDrag.pointerId) return;
+        const { target, pointerId } = this._headerDrag;
+        this._headerDrag = null;
+        if (target.hasPointerCapture(pointerId)) target.releasePointerCapture(pointerId);
+        if (window.require) window.require('electron').ipcRenderer.send('window-drag-end');
+    }
+
+    async _handleMaximize() {
+        if (window.require) await window.require('electron').ipcRenderer.invoke('window-maximize');
     }
 
     async _handleMinimize() {
@@ -595,7 +915,113 @@ export class CheatingDaddyApp extends LitElement {
 
     // ── Session start ──
 
+    async ensureSessionContext() {
+        if (this._contextResolve) return false;
+        const prefs = await cheatingDaddy.storage.getPreferences();
+        if (prefs.customPrompt?.trim()) return true;
+        if (this._contextResolve) return false;
+        this._contextDraft = '';
+        this._contextError = '';
+        const result = new Promise(resolve => {
+            this._contextResolve = resolve;
+        });
+        await this.updateComplete;
+        this.shadowRoot.querySelector('.context-dialog').showModal();
+        return result;
+    }
+
+    closeContextDialog(accepted = false) {
+        this.shadowRoot.querySelector('.context-dialog')?.close();
+        const resolve = this._contextResolve;
+        this._contextResolve = null;
+        resolve?.(accepted);
+    }
+
+    async saveSessionContext(event) {
+        event.preventDefault();
+        const context = this._contextDraft?.trim();
+        if (!context || this._contextSaving) return;
+        this._contextSaving = true;
+        this._contextError = '';
+        try {
+            await cheatingDaddy.storage.updatePreference('customPrompt', context);
+            this.closeContextDialog(true);
+        } catch {
+            this._contextError = 'Could not save your context. Please try again.';
+        } finally {
+            this._contextSaving = false;
+        }
+    }
+
+    renderContextDialog() {
+        return html`<dialog
+            class="context-dialog"
+            aria-labelledby="context-title"
+            aria-describedby="context-note"
+            @cancel=${event => {
+                event.preventDefault();
+                if (!this._contextSaving) this.closeContextDialog();
+            }}
+        >
+            <form @submit=${this.saveSessionContext}>
+                <h2 id="context-title">Please fill in your resume and role details</h2>
+                <textarea
+                    aria-label="Resume and role details"
+                    aria-describedby="context-note"
+                    placeholder="Paste your resume and describe the role…"
+                    required
+                    autofocus
+                    .value=${this._contextDraft || ''}
+                    ?disabled=${this._contextSaving}
+                    @input=${event => {
+                        this._contextDraft = event.target.value;
+                    }}
+                ></textarea>
+                <p id="context-note">This will give AI the context to answer during the meeting.</p>
+                ${this._contextError ? html`<p class="context-error" role="alert">${this._contextError}</p>` : ''}
+                <div class="context-actions">
+                    <button class="context-cancel" type="button" ?disabled=${this._contextSaving} @click=${() => this.closeContextDialog()}>
+                        Cancel
+                    </button>
+                    <button class="btn-primary" type="submit" ?disabled=${this._contextSaving || !this._contextDraft?.trim()}>
+                        ${this._contextSaving ? 'Saving…' : 'Save and start session'}
+                    </button>
+                </div>
+            </form>
+        </dialog>`;
+    }
+
+    async handleCloudStart() {
+        const permissions = this.renderRoot.querySelector('permission-gate');
+        if (permissions) {
+            await permissions.check();
+            if (permissions.blocked) return;
+        }
+        // Cloud only: job description, resume, platform and answer style for this session. Local starts as before.
+        const details = await this.shadowRoot.querySelector('start-session-dialog').open();
+        if (!details) return;
+        this._cloudResponseIndexes = new Map();
+        this._liveBilling = null;
+        this._liveBillingWarning = null;
+        this._sessionEndedInfo = null;
+        if (cheatingDaddy.dashboardUrl) this._dashboardUrl = cheatingDaddy.dashboardUrl;
+        await cheatingDaddy.initializeCloud(this.selectedProfile, details);
+        this.responses = [];
+        this.currentResponseIndex = -1;
+        await cheatingDaddy.startCloudCapture();
+        this.startTime = Date.now();
+        this.sessionActive = true;
+        this.currentView = 'assistant';
+        this._startTimer();
+    }
+
     async handleStart() {
+        const permissions = this.renderRoot.querySelector('permission-gate');
+        if (permissions) {
+            await permissions.check();
+            if (permissions.blocked) return;
+        }
+        if (!(await this.ensureSessionContext())) return;
         const prefs = await cheatingDaddy.storage.getPreferences();
         const providerMode = prefs.providerMode === 'cloud' ? 'byok' : prefs.providerMode || 'byok';
 
@@ -755,8 +1181,12 @@ export class CheatingDaddyApp extends LitElement {
             case 'main':
                 return html`
                     <main-view
+                        @home-mode-changed=${event => {
+                            this._cloudHomeSelected = event.detail.cloud;
+                        }}
                         .selectedProfile=${this.selectedProfile}
                         .onProfileChange=${p => this.handleProfileChange(p)}
+                        .onCloudStart=${() => this.handleCloudStart()}
                         .onStart=${() => this.handleStart()}
                         .onExternalLink=${url => this.handleExternalLinkClick(url)}
                         .whisperDownloading=${this._whisperDownloading}
@@ -776,6 +1206,12 @@ export class CheatingDaddyApp extends LitElement {
             case 'customize':
                 return html`
                     <customize-view
+                        .onLogin=${async () => {
+                            this.currentView = 'main';
+                            await this.updateComplete;
+                            await this.shadowRoot.querySelector('main-view')?.openCloudLogin();
+                        }}
+                        .onExternalLink=${url => this.handleExternalLinkClick(url)}
                         .selectedProfile=${this.selectedProfile}
                         .selectedLanguage=${this.selectedLanguage}
                         .selectedScreenshotInterval=${this.selectedScreenshotInterval}
@@ -796,7 +1232,7 @@ export class CheatingDaddyApp extends LitElement {
                 return html`<help-view .onExternalLinkClick=${url => this.handleExternalLinkClick(url)}></help-view>`;
 
             case 'history':
-                return html`<history-view></history-view>`;
+                return html`<history-view .onExternalLink=${url => this.handleExternalLinkClick(url)}></history-view>`;
 
             case 'assistant':
                 return html`
@@ -820,161 +1256,235 @@ export class CheatingDaddyApp extends LitElement {
         }
     }
 
-    renderSidebar() {
+    renderTopNavigation() {
         const items = [
             {
                 id: 'main',
                 label: 'Home',
-                icon: html`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24">
-                    <g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2">
-                        <path
-                            d="m19 8.71l-5.333-4.148a2.666 2.666 0 0 0-3.274 0L5.059 8.71a2.67 2.67 0 0 0-1.029 2.105v7.2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7.2c0-.823-.38-1.6-1.03-2.105"
-                        />
-                        <path d="M16 15c-2.21 1.333-5.792 1.333-8 0" />
-                    </g>
+                icon: html`<svg width="16" height="16" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">
+                    <path
+                        d="M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40Zm0,160H40V56H216V200ZM80,84A12,12,0,1,1,68,72,12,12,0,0,1,80,84Zm40,0a12,12,0,1,1-12-12A12,12,0,0,1,120,84Z"
+                    />
                 </svg>`,
             },
             {
                 id: 'ai-customize',
                 label: 'AI Customization',
-                icon: html`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24">
+                icon: html`<svg width="16" height="16" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">
                     <path
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="2"
-                        d="M13 3v7h6l-8 11v-7H5z"
+                        d="M197.58,129.06,146,110l-19-51.62a15.92,15.92,0,0,0-29.88,0L78,110l-51.62,19a15.92,15.92,0,0,0,0,29.88L78,178l19,51.62a15.92,15.92,0,0,0,29.88,0L146,178l51.62-19a15.92,15.92,0,0,0,0-29.88ZM137,164.22a8,8,0,0,0-4.74,4.74L112,223.85,91.78,169A8,8,0,0,0,87,164.22L32.15,144,87,123.78A8,8,0,0,0,91.78,119L112,64.15,132.22,119a8,8,0,0,0,4.74,4.74L191.85,144ZM144,40a8,8,0,0,1,8-8h16V16a8,8,0,0,1,16,0V32h16a8,8,0,0,1,0,16H184V64a8,8,0,0,1-16,0V48H152A8,8,0,0,1,144,40ZM248,88a8,8,0,0,1-8,8h-8v8a8,8,0,0,1-16,0V96h-8a8,8,0,0,1,0-16h8V72a8,8,0,0,1,16,0v8h8A8,8,0,0,1,248,88Z"
                     />
                 </svg>`,
             },
             {
                 id: 'history',
                 label: 'History',
-                icon: html`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24">
-                    <g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2">
-                        <path
-                            d="M10 20.777a9 9 0 0 1-2.48-.969M14 3.223a9.003 9.003 0 0 1 0 17.554m-9.421-3.684a9 9 0 0 1-1.227-2.592M3.124 10.5c.16-.95.468-1.85.9-2.675l.169-.305m2.714-2.941A9 9 0 0 1 10 3.223"
-                        />
-                        <path d="M12 8v4l3 3" />
-                    </g>
+                icon: html`<svg width="16" height="16" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">
+                    <path
+                        d="M208,32H184V24a8,8,0,0,0-16,0v8H88V24a8,8,0,0,0-16,0v8H48A16,16,0,0,0,32,48V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V48A16,16,0,0,0,208,32ZM72,48v8a8,8,0,0,0,16,0V48h80v8a8,8,0,0,0,16,0V48h24V80H48V48ZM208,208H48V96H208V208Z"
+                    />
                 </svg>`,
             },
             {
                 id: 'customize',
                 label: 'Settings',
-                icon: html`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24">
-                    <g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2">
-                        <path
-                            d="M19.875 6.27A2.23 2.23 0 0 1 21 8.218v7.284c0 .809-.443 1.555-1.158 1.948l-6.75 4.27a2.27 2.27 0 0 1-2.184 0l-6.75-4.27A2.23 2.23 0 0 1 3 15.502V8.217c0-.809.443-1.554 1.158-1.947l6.75-3.98a2.33 2.33 0 0 1 2.25 0l6.75 3.98z"
-                        />
-                        <path d="M9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0" />
-                    </g>
+                icon: html`<svg width="16" height="16" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">
+                    <path
+                        d="M40,88H73a32,32,0,0,0,62,0h81a8,8,0,0,0,0-16H135a32,32,0,0,0-62,0H40a8,8,0,0,0,0,16Zm64-24A16,16,0,1,1,88,80,16,16,0,0,1,104,64ZM216,168H199a32,32,0,0,0-62,0H40a8,8,0,0,0,0,16h97a32,32,0,0,0,62,0h17a8,8,0,0,0,0-16Zm-48,24a16,16,0,1,1,16-16A16,16,0,0,1,168,192Z"
+                    />
                 </svg>`,
             },
             {
                 id: 'feedback',
                 label: 'Feedback',
-                icon: html`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24">
-                    <g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2">
-                        <path d="M18 4a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-5l-5 3v-3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3zM9.5 9h.01m4.99 0h.01" />
-                        <path d="M9.5 13a3.5 3.5 0 0 0 5 0" />
-                    </g>
+                icon: html`<svg width="16" height="16" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">
+                    <path
+                        d="M224,48H32a8,8,0,0,0-8,8V192a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A8,8,0,0,0,224,48Zm-96,85.15L52.57,64H203.43ZM98.71,128,40,181.81V74.19Zm11.84,10.85,12,11.05a8,8,0,0,0,10.82,0l12-11.05,58,53.15H52.57ZM157.29,128,216,74.18V181.82Z"
+                    />
                 </svg>`,
             },
             {
                 id: 'help',
                 label: 'Help',
-                icon: html`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24">
-                    <g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2">
-                        <path d="M12 3c7.2 0 9 1.8 9 9s-1.8 9-9 9s-9-1.8-9-9s1.8-9 9-9m0 13v.01" />
-                        <path d="M12 13a2 2 0 0 0 .914-3.782a1.98 1.98 0 0 0-2.414.483" />
-                    </g>
+                icon: html`<svg width="16" height="16" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">
+                    <path
+                        d="M140,180a12,12,0,1,1-12-12A12,12,0,0,1,140,180ZM128,72c-22.06,0-40,16.15-40,36v4a8,8,0,0,0,16,0v-4c0-11,10.77-20,24-20s24,9,24,20-10.77,20-24,20a8,8,0,0,0-8,8v8a8,8,0,0,0,16,0v-.72c18.24-3.35,32-17.9,32-35.28C168,88.15,150.06,72,128,72Zm104,56A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"
+                    />
                 </svg>`,
             },
         ];
 
         return html`
-            <div class="sidebar ${this._isLiveMode() ? 'hidden' : ''}">
-                <div class="sidebar-brand">
-                    <h1>Optimus</h1>
-                </div>
-                <nav class="sidebar-nav">
-                    ${items.map(
-                        item => html`
-                            <button
-                                class="nav-item ${this.currentView === item.id ? 'active' : ''}"
-                                @click=${() => this.navigate(item.id)}
-                                title=${item.label}
-                            >
-                                ${item.icon} ${item.label}
-                            </button>
-                        `
-                    )}
+            <header
+                class="top-navigation"
+                @pointerdown=${this._startHeaderDrag}
+                @pointermove=${this._moveHeaderDrag}
+                @pointerup=${this._endHeaderDrag}
+                @pointercancel=${this._endHeaderDrag}
+                @lostpointercapture=${this._endHeaderDrag}
+            >
+                <nav class="navigation-scroll" aria-label="Main navigation">
+                    <div class="segments" role="group" aria-label="Choose page">
+                        ${items.map(
+                            item => html`
+                                <button
+                                    class="brand-segment"
+                                    aria-pressed=${this.currentView === item.id}
+                                    @click=${event => {
+                                        if (event.detail === 0 || !this._headerDragged) this.navigate(item.id);
+                                    }}
+                                    title=${item.label}
+                                    aria-current=${this.currentView === item.id ? 'page' : 'false'}
+                                >
+                                    ${item.label}
+                                </button>
+                            `
+                        )}
+                    </div>
                 </nav>
-                <div class="sidebar-footer">
-                    ${
-                        this._updateAvailable
-                            ? html`
-                                  <button class="update-btn" @click=${() => this.handleExternalLinkClick('https://cheatingdaddy.com/download')}>
-                                      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
-                                          <path
-                                              fill="none"
-                                              stroke="currentColor"
-                                              stroke-linecap="round"
-                                              stroke-linejoin="round"
-                                              stroke-width="2"
-                                              d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2M7 11l5 5l5-5m-5-7v12"
-                                          />
-                                      </svg>
-                                      Update available
-                                  </button>
-                              `
-                            : html` <div class="version-text">v${this._localVersion}</div> `
-                    }
+                <div class="window-controls">
+                    ${this._renderAutoUpdateControl()}
+                    <button class="icon-button window-close" @click=${() => this.handleClose()} title="Close" aria-label="Close">
+                        <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">
+                            <path
+                                d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"
+                            />
+                        </svg>
+                    </button>
                 </div>
-            </div>
+                <div class="navigation-meta"></div>
+            </header>
         `;
+    }
+
+    _renderAutoUpdateControl() {
+        const status = this._autoUpdateState?.status;
+        if (status === 'downloading') {
+            return html`
+                <div class="update-status-wrap" tabindex="0" role="status" aria-label="Downloading update">
+                    <span class="update-loader-btn" aria-hidden="true">
+                        <span class="update-spinner"></span>
+                    </span>
+                    <span class="update-tooltip" role="tooltip">Downloading update…</span>
+                </div>
+            `;
+        }
+        if (status === 'ready') {
+            const versionLabel = this._autoUpdateState?.releaseName ? ` (${this._autoUpdateState.releaseName})` : '';
+            const tooltip = `Update ready${versionLabel} — click to restart`;
+            return html`
+                <div class="update-status-wrap">
+                    <button
+                        type="button"
+                        class="update-restart-btn"
+                        @click=${() => this._installDownloadedUpdate()}
+                        aria-label=${tooltip}
+                    >
+                        <svg width="15" height="15" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">
+                            <path
+                                d="M240,56v48a8,8,0,0,1-8,8H184a8,8,0,0,1,0-16H211.4L184.81,71.64l-.25-.24a80,80,0,1,0-1.67,114.78,8,8,0,0,1,11,11.63A95.44,95.44,0,0,1,128,224h-1.32A96,96,0,1,1,195.75,60L224,85.8V56a8,8,0,1,1,16,0Z"
+                            />
+                        </svg>
+                        <span class="update-restart-label">Restart to update</span>
+                    </button>
+                    <span class="update-tooltip" role="tooltip">${tooltip}</span>
+                </div>
+            `;
+        }
+        return '';
     }
 
     renderLiveBar() {
         if (!this._isLiveMode()) return '';
 
-        const profileLabels = {
-            interview: 'Interview',
-            sales: 'Sales Call',
-            meeting: 'Meeting',
-            presentation: 'Presentation',
-            negotiation: 'Negotiation',
-            exam: 'Exam',
-        };
-
         return html`
             <div class="live-bar">
                 <div class="live-bar-left">
                     <button class="live-bar-back" @click=${() => this.handleClose()} title="End session">
-                        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor">
+                        <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">
                             <path
-                                fill-rule="evenodd"
-                                d="M12.79 5.23a.75.75 0 0 1-.02 1.06L8.832 10l3.938 3.71a.75.75 0 1 1-1.04 1.08l-4.5-4.25a.75.75 0 0 1 0-1.08l4.5-4.25a.75.75 0 0 1 1.06.02Z"
-                                clip-rule="evenodd"
+                                d="M224,128a8,8,0,0,1-8,8H59.31l58.35,58.34a8,8,0,0,1-11.32,11.32l-72-72a8,8,0,0,1,0-11.32l72-72a8,8,0,0,1,11.32,11.32L59.31,120H216A8,8,0,0,1,224,128Z"
                             />
                         </svg>
                     </button>
                 </div>
-                <div class="live-bar-center">${profileLabels[this.selectedProfile] || 'Session'}</div>
                 <div class="live-bar-right">
-                    ${this.statusText ? html`<span class="live-bar-text">${this.statusText}</span>` : ''}
+                    ${this._liveBilling?.mode === 'trial' && Number.isFinite(this._liveBilling.minutesRemaining)
+                        ? html`<span class="live-billing-pill ${this._liveBillingWarning ? 'warning' : ''}"
+                              >${this._liveBilling.minutesRemaining}m left</span
+                          >`
+                        : this._liveBillingWarning && Number.isFinite(this._liveBillingWarning.minutesRemaining)
+                          ? html`<span class="live-billing-pill warning">${formatMinutes(this._liveBillingWarning.minutesRemaining)} left</span>`
+                          : ''}
                     <span class="live-bar-text">${this.getElapsedTime()}</span>
                     ${this._isClickThrough ? html`<span class="live-bar-text">[click through]</span>` : ''}
-                    <span class="live-bar-text clickable" @click=${() => this.handleHideToggle()}>[hide]</span>
+                    <button
+                        class="live-bar-back"
+                        title="Shortcuts"
+                        aria-label="Shortcuts"
+                        aria-haspopup="dialog"
+                        @pointerdown=${() => window.require('electron').ipcRenderer.send('live-settings-button-down', 'help')}
+                        @click=${() => window.require('electron').ipcRenderer.invoke('live-settings-toggle', 'help')}
+                    >
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+                            <circle cx="12" cy="12" r="8.5" />
+                            <path d="M9.6 9.6a2.5 2.5 0 0 1 4.8.9c0 1.7-2.4 2.2-2.4 3.6" />
+                            <circle cx="12" cy="16.9" r="0.4" fill="currentColor" />
+                        </svg>
+                    </button>
+                    <button
+                        class="live-bar-back"
+                        title="Live settings"
+                        aria-label="Live settings"
+                        aria-haspopup="dialog"
+                        @pointerdown=${() => window.require('electron').ipcRenderer.send('live-settings-button-down', 'settings')}
+                        @click=${() => window.require('electron').ipcRenderer.invoke('live-settings-toggle', 'settings')}
+                    >
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+                            <path d="M4 7h6m4 0h6M4 17h10m4 0h2" />
+                            <circle cx="12" cy="7" r="2" />
+                            <circle cx="16" cy="17" r="2" />
+                        </svg>
+                    </button>
+                    <button class="hide-button" @click=${() => this.handleHideToggle()}>Hide</button>
                 </div>
             </div>
         `;
     }
 
+    _renderLiveBanner() {
+        if (this._sessionEndedInfo) {
+            const showUpgrade = isBillingErrorCode(this._sessionEndedInfo.code);
+            return html`
+                <div class="live-banner ended" role="alert">
+                    <span>${this._sessionEndedInfo.message}</span>
+                    <div class="live-banner-actions">
+                        ${showUpgrade
+                            ? html`<button type="button" @click=${() => this.handleExternalLinkClick(this._dashboardUrl)}>Manage plan</button>`
+                            : ''}
+                        <button type="button" @click=${() => this.handleClose()}>Back</button>
+                    </div>
+                </div>
+            `;
+        }
+        if (this._liveBillingWarning) {
+            const rem = this._liveBillingWarning.minutesRemaining;
+            const text =
+                this._liveBilling?.mode === 'trial'
+                    ? `Free session ending soon (${rem <= 1 ? '< 1 min' : `${rem} min`} left).`
+                    : `Low Cloud balance: ${formatMinutes(rem)} remaining.`;
+            return html`
+                <div class="live-banner warning" role="status">
+                    <span>${text}</span>
+                    <button type="button" @click=${() => this.handleExternalLinkClick(this._dashboardUrl)}>Dashboard</button>
+                </div>
+            `;
+        }
+        return '';
+    }
+
     render() {
-        // Onboarding is fullscreen, no sidebar
+        // Onboarding is fullscreen
         if (this.currentView === 'onboarding') {
             return html` <div class="fullscreen">${this.renderCurrentView()}</div> `;
         }
@@ -982,21 +1492,17 @@ export class CheatingDaddyApp extends LitElement {
         const isLive = this._isLiveMode();
 
         return html`
-            <div class="app-shell">
-                <div class="top-drag-bar ${isLive ? 'hidden' : ''}">
-                    <div class="traffic-lights">
-                        <button class="traffic-light close" @click=${() => this.handleClose()} title="Close"></button>
-                        <button class="traffic-light minimize" @click=${() => this._handleMinimize()} title="Minimize"></button>
-                        <button class="traffic-light maximize" title="Maximize"></button>
-                    </div>
-                    <div class="drag-region"></div>
-                </div>
-                ${this.renderSidebar()}
+            <div class="app-shell ${isLive ? 'live' : this.currentView === 'main' && this._cloudHomeSelected ? 'cloud-home' : ''}">
+                ${isLive ? '' : this.renderTopNavigation()}
                 <div class="content">
                     ${isLive ? this.renderLiveBar() : ''}
+                    ${isLive ? this._renderLiveBanner() : ''}
                     <div class="content-inner ${isLive ? 'live' : ''}">${this.renderCurrentView()}</div>
                 </div>
             </div>
+            ${this.renderContextDialog()}
+            <start-session-dialog .onExternalLink=${url => this.handleExternalLinkClick(url)}></start-session-dialog>
+            ${this._storageLoaded && this.currentView === 'main' ? html`<permission-gate></permission-gate>` : ''}
         `;
     }
 }

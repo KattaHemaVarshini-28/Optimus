@@ -5,3 +5,4 @@ batPath = scriptDir & "\Optimus.bat"
 WshShell.Run "cmd.exe /c """ & batPath & """", 0, False
 Set WshShell = Nothing
 Set fso = Nothing
+

@@ -1,7 +1,7 @@
 {
     "name": "optimus",
     "productName": "Optimus",
-    "version": "0.8.0",
+    "version": "1.0.6",
     "description": "Optimus",
     "main": "src/index.js",
     "scripts": {
@@ -12,11 +12,10 @@
         "lint": "echo \"No linting configured\""
     },
     "keywords": [
+        "optimus",
         "cheating daddy",
-        "cheating daddy ai",
-        "cheating daddy ai assistant",
-        "cheating daddy ai assistant for interviews",
-        "cheating daddy ai assistant for interviews"
+        "ai assistant",
+        "real-time ai assistant"
     ],
     "author": {
         "name": "sohzm",
@@ -25,7 +24,11 @@
     "license": "GPL-3.0",
     "dependencies": {
         "@google/genai": "^1.2.0",
+        "@sentry/electron": "8.2.0",
+        "canvas-confetti": "1.9.4",
         "electron-squirrel-startup": "^1.0.1",
+        "posthog-node": "5.56.2",
+        "update-electron-app": "^3.3.0",
         "ws": "^8.19.0"
     },
     "devDependencies": {
@@ -39,6 +42,6 @@
         "@electron-forge/plugin-fuses": "^7.8.1",
         "@electron/fuses": "^1.8.0",
         "@reforged/maker-appimage": "^5.0.0",
-        "electron": "^30.0.5"
+        "electron": "44.9.0"
     }
 }

@@ -2,25 +2,31 @@ if (require('electron-squirrel-startup')) {
     process.exit(0);
 }
 
-const { app, BrowserWindow, shell, ipcMain } = require('electron');
+const { app, BrowserWindow, globalShortcut, shell, ipcMain } = require('electron');
+const diagnostics = require('./utils/diagnostics');
+const analytics = require('./utils/analytics');
+diagnostics.init();
+app.on('render-process-gone', (_event, _contents, details) => {
+    if (details.reason !== 'clean-exit') diagnostics.record('renderer_failure', { exitCode: details.exitCode }, true);
+});
+app.on('child-process-gone', (_event, details) => {
+    if (details.reason !== 'clean-exit') diagnostics.record('child_process_failure', { exitCode: details.exitCode }, true);
+});
+const { setupCloudAuthIpc } = require('./utils/cloud-auth');
 const { createWindow, updateGlobalShortcuts } = require('./utils/window');
 const { setupGeminiIpcHandlers, stopMacOSAudioCapture, sendToRenderer, invalidateCredentialsCache, invalidateConfigCache } = require('./utils/gemini');
 const storage = require('./storage');
 
 const geminiSessionRef = { current: null };
 let mainWindow = null;
-
-function createMainWindow() {
-    mainWindow = createWindow(sendToRenderer, geminiSessionRef);
-    return mainWindow;
-}
+const autoUpdateState = { status: 'idle', releaseName: null };
 
 // Prevent process termination on unhandled errors or rejections
 process.on('uncaughtException', error => {
     console.error('CRITICAL: Uncaught exception in main process:', error);
 });
 
-process.on('unhandledRejection', (reason, promise) => {
+process.on('unhandledRejection', reason => {
     console.error('CRITICAL: Unhandled rejection in main process:', reason);
 });
 
@@ -38,30 +44,62 @@ if (!gotTheLock) {
     });
 }
 
+function createMainWindow() {
+    mainWindow = createWindow(sendToRenderer, geminiSessionRef);
+    return mainWindow;
+}
+
 app.whenReady().then(async () => {
     // Initialize storage (checks version, resets if needed)
     storage.initializeStorage();
+    analytics.init(app);
+    analytics.capture('app_launched');
+    diagnostics.record('app_ready');
 
-    // Trigger screen recording permission prompt on macOS if not already granted
-    if (process.platform === 'darwin') {
-        const { desktopCapturer } = require('electron');
-        desktopCapturer.getSources({ types: ['screen'] }).catch(() => {});
+    // Retire the old credential store; it must never restore a login after a reset.
+    for (const name of ['cloud-auth-staging.enc', 'cloud-auth-staging.enc.tmp']) {
+        await require('node:fs/promises').rm(require('node:path').join(app.getPath('userData'), name), { force: true });
     }
-
+    const cloudAuth = setupCloudAuthIpc({ ipcMain, store: storage, getMainWindow: () => mainWindow, track: analytics.capture });
     createMainWindow();
-    setupGeminiIpcHandlers(geminiSessionRef);
-    setupStorageIpcHandlers();
+    require('./utils/live-settings').setupLiveSettings(() => mainWindow);
+    setupGeminiIpcHandlers(geminiSessionRef, cloudAuth, () => mainWindow);
+    setupStorageIpcHandlers(cloudAuth);
+    require('./utils/session-titles').setupSessionTitles(cloudAuth, () => mainWindow);
+    require('./utils/cloud-reports').setupCloudReports(cloudAuth, () => mainWindow);
+    require('./utils/promo').setupPromo(() => mainWindow);
+    require('./utils/documents').setupDocumentsIpc(cloudAuth, () => mainWindow);
     setupGeneralIpcHandlers();
+    require('./utils/onboarding').setupOnboardingIpc({
+        ...require('electron'),
+        getMainWindow: () => mainWindow,
+        storage,
+    });
 });
 
 app.on('window-all-closed', () => {
+    globalShortcut.unregisterAll();
+    void require('./utils/cloud').closeCloud();
     stopMacOSAudioCapture();
     if (process.platform !== 'darwin') {
         app.quit();
     }
 });
 
-app.on('before-quit', () => {
+app.on('will-quit', () => {
+    globalShortcut.unregisterAll();
+});
+
+let diagnosticsFlushed = false;
+app.on('before-quit', event => {
+    if (!diagnosticsFlushed) {
+        event.preventDefault();
+        diagnosticsFlushed = true;
+        analytics.capture('app_quit');
+        void Promise.allSettled([diagnostics.flush(), analytics.shutdown()])
+            .catch(() => {})
+            .finally(() => app.quit());
+    }
     stopMacOSAudioCapture();
     require('./utils/localai').closeLocalSession();
 });
@@ -72,11 +110,14 @@ app.on('activate', () => {
     }
 });
 
-function setupStorageIpcHandlers() {
+function setupStorageIpcHandlers(cloudAuth) {
     // ============ CONFIG ============
     ipcMain.handle('storage:get-config', async () => {
         try {
-            return { success: true, data: storage.getConfig() };
+            const { cloudAuth: _tokens, ...config } = storage.getConfig();
+            // Development-only preview without resetting the user's saved configuration.
+            const preview = !app.isPackaged && app.commandLine.hasSwitch('onboarding');
+            return { success: true, data: preview ? { ...config, onboarded: false, onboardingState: undefined } : config };
         } catch (error) {
             console.error('Error getting config:', error);
             return { success: false, error: error.message };
@@ -85,7 +126,8 @@ function setupStorageIpcHandlers() {
 
     ipcMain.handle('storage:set-config', async (event, config) => {
         try {
-            storage.setConfig(config);
+            const { cloudAuth: _tokens, ...publicConfig } = config;
+            storage.setConfig(publicConfig);
             invalidateConfigCache();
             return { success: true };
         } catch (error) {
@@ -96,6 +138,7 @@ function setupStorageIpcHandlers() {
 
     ipcMain.handle('storage:update-config', async (event, key, value) => {
         try {
+            if (key === 'cloudAuth') throw new Error('Use the login controls to manage your account.');
             storage.updateConfig(key, value);
             invalidateConfigCache();
             return { success: true };
@@ -278,7 +321,13 @@ function setupStorageIpcHandlers() {
     // ============ CLEAR ALL ============
     ipcMain.handle('storage:clear-all', async () => {
         try {
-            storage.clearAllData();
+            await cloudAuth.resetLocalData(async () => {
+                mainWindow?.webContents.send('stop-capture-for-reset');
+                await require('./utils/cloud').closeCloud();
+                stopMacOSAudioCapture();
+            });
+            invalidateCredentialsCache();
+            invalidateConfigCache();
             return { success: true };
         } catch (error) {
             console.error('Error clearing all data:', error);
@@ -292,7 +341,15 @@ function setupGeneralIpcHandlers() {
         return app.getVersion();
     });
 
-    ipcMain.handle('quit-application', async event => {
+    ipcMain.handle('get-auto-update-state', () => {
+        return autoUpdateState;
+    });
+
+    ipcMain.handle('install-downloaded-update', () => {
+        return { success: false, error: 'No update ready to install' };
+    });
+
+    ipcMain.handle('quit-application', async () => {
         try {
             stopMacOSAudioCapture();
             app.quit();
@@ -314,7 +371,7 @@ function setupGeneralIpcHandlers() {
     });
 
     ipcMain.on('update-keybinds', (event, newKeybinds) => {
-        if (mainWindow) {
+        if (mainWindow && !mainWindow.isDestroyed()) {
             // Also save to storage
             storage.setKeybinds(newKeybinds);
             updateGlobalShortcuts(newKeybinds, mainWindow, sendToRenderer, geminiSessionRef);

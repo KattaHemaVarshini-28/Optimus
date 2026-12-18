@@ -16,13 +16,14 @@ export const unifiedPageStyles = css`
     .unified-page {
         height: 100%;
         overflow-y: auto;
+        scrollbar-gutter: stable;
         padding: var(--space-lg);
-        background: var(--bg-app);
+        background: var(--neutral-ffffff, #ffffff);
     }
 
     .unified-wrap {
         width: 100%;
-        max-width: 1160px;
+        max-width: 1000px;
         margin: 0 auto;
         display: flex;
         flex-direction: column;
@@ -40,13 +41,6 @@ export const unifiedPageStyles = css`
     .page-subtitle {
         color: var(--text-muted);
         font-size: var(--font-size-sm);
-    }
-
-    .surface {
-        border: 1px solid var(--border);
-        border-radius: var(--radius-md);
-        background: var(--bg-surface);
-        padding: var(--space-md);
     }
 
     .surface-title {
@@ -107,7 +101,9 @@ export const unifiedPageStyles = css`
         border-radius: var(--radius-sm);
         padding: 8px 12px;
         font-size: var(--font-size-sm);
-        transition: border-color var(--transition), box-shadow var(--transition);
+        transition:
+            border-color var(--transition),
+            box-shadow var(--transition);
     }
 
     .control:hover:not(:focus) {
@@ -122,7 +118,7 @@ export const unifiedPageStyles = css`
 
     select.control {
         appearance: none;
-        background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3e%3cpath stroke='%236b6b6b' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='M6 8l4 4 4-4'/%3e%3c/svg%3e");
+        background-image: url('data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20256%20256%22%20fill%3D%22%23666666%22%3E%3Cpath%20d%3D%22M213.66%2C101.66l-80%2C80a8%2C8%2C0%2C0%2C1-11.32%2C0l-80-80A8%2C8%2C0%2C0%2C1%2C53.66%2C90.34L128%2C164.69l74.34-74.35a8%2C8%2C0%2C0%2C1%2C11.32%2C11.32Z%22%2F%3E%3C%2Fsvg%3E');
         background-position: right 8px center;
         background-repeat: no-repeat;
         background-size: 12px;

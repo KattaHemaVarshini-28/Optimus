@@ -1,3 +1,4 @@
+import { brandStyles } from '../brandStyles.js';
 import { html, css, LitElement } from '../../assets/lit-core-2.7.4.min.js';
 import { unifiedPageStyles } from './sharedPageStyles.js';
 
@@ -73,7 +74,10 @@ export class HelpView extends LitElement {
                 color: var(--text-primary);
                 font-size: var(--font-size-sm);
                 cursor: pointer;
-                transition: border-color var(--transition), color var(--transition), background var(--transition);
+                transition:
+                    border-color var(--transition),
+                    color var(--transition),
+                    background var(--transition);
             }
 
             .link-button:hover {
@@ -87,8 +91,22 @@ export class HelpView extends LitElement {
                     grid-template-columns: 1fr;
                 }
             }
-
         `,
+        css`
+            .shortcut-row {
+                padding-block: 12px;
+            }
+            .key {
+                padding: 4px 8px;
+            }
+            .link-button {
+                padding: 10px 16px;
+            }
+            .list-item {
+                line-height: 1.7;
+            }
+        `,
+        brandStyles,
     ];
 
     static properties = {
@@ -129,6 +147,8 @@ export class HelpView extends LitElement {
             nextResponse: isMac ? 'Cmd+]' : 'Ctrl+]',
             scrollUp: isMac ? 'Cmd+Shift+Up' : 'Ctrl+Shift+Up',
             scrollDown: isMac ? 'Cmd+Shift+Down' : 'Ctrl+Shift+Down',
+            freeTyping: isMac ? 'Cmd+Shift+Space' : 'Ctrl+Shift+Space',
+            emergencyErase: isMac ? 'Cmd+Shift+E' : 'Ctrl+Shift+E',
         };
     }
 
@@ -153,18 +173,19 @@ export class HelpView extends LitElement {
             ['Next Response', this.keybinds.nextResponse],
             ['Scroll Response Up', this.keybinds.scrollUp],
             ['Scroll Response Down', this.keybinds.scrollDown],
-        ];
+            ['Focus-Free Typing', this.keybinds.freeTyping],
+            ['Hide Window to Background', this.keybinds.emergencyErase],
+            ['Pop Up Window Anytime', 'Ctrl+Alt+D'],
+        ].filter(([, keybind]) => keybind);
 
         return html`
             <div class="unified-page">
                 <div class="unified-wrap">
-                    <div class="page-title">Help</div>
-
                     <section class="surface">
                         <div class="surface-title">Support</div>
                         <div class="link-row">
+                            <button class="link-button" @click=${() => this._open('https://github.com/KattaHemaVarshini-28/Optimus')}>Optimus GitHub</button>
                             <button class="link-button" @click=${() => this._open('https://cheatingdaddy.com')}>Website</button>
-                            <button class="link-button" @click=${() => this._open('https://github.com/sohzm/cheating-daddy')}>GitHub</button>
                             <button class="link-button" @click=${() => this._open('https://discord.gg/GCBdubnXfJ')}>Discord</button>
                         </div>
                     </section>
@@ -172,12 +193,14 @@ export class HelpView extends LitElement {
                     <section class="surface">
                         <div class="surface-title">Keyboard Shortcuts</div>
                         <div class="shortcut-grid">
-                            ${shortcutRows.map(([label, keys]) => html`
-                                <div class="shortcut-row">
-                                    <span class="shortcut-label">${label}</span>
-                                    <span class="shortcut-keys">${this._formatKeybind(keys)}</span>
-                                </div>
-                            `)}
+                            ${shortcutRows.map(
+                                ([label, keys]) => html`
+                                    <div class="shortcut-row">
+                                        <span class="shortcut-label">${label}</span>
+                                        <span class="shortcut-keys">${this._formatKeybind(keys)}</span>
+                                    </div>
+                                `
+                            )}
                         </div>
                     </section>
                 </div>

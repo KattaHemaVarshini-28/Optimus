@@ -42,10 +42,10 @@ namespace OptimusLauncher
                 }
 
                 // 3. Check for local installer
-                string localSetup = Path.Combine(baseDir, "out", "make", "squirrel.windows", "x64", "Optimus-0.8.0 Setup.exe");
+                string localSetup = Path.Combine(baseDir, "out", "make", "squirrel.windows", "x64", "Optimus-1.0.6 Setup.exe");
                 if (!File.Exists(localSetup))
                 {
-                    localSetup = Path.Combine(baseDir, "Optimus-0.8.0 Setup.exe");
+                    localSetup = Path.Combine(baseDir, "Optimus-1.0.6 Setup.exe");
                 }
                 if (File.Exists(localSetup))
                 {
@@ -86,7 +86,7 @@ namespace OptimusLauncher
 
                 // 5. Automatic download from GitHub Release
                 string tempSetup = Path.Combine(Path.GetTempPath(), "Optimus-Setup.exe");
-                string downloadUrl = "https://github.com/KattaHemaVarshini-28/Optimus/releases/download/v0.8.0/Optimus-0.8.0-Setup.exe";
+                string downloadUrl = "https://github.com/KattaHemaVarshini-28/Optimus/releases/download/v1.0.6/Optimus-1.0.6-Setup.exe";
 
                 DialogResult result = MessageBox.Show(
                     "Optimus runtime is not installed on this computer yet.\n\nWould you like to automatically download and install Optimus now?",
@@ -136,3 +136,4 @@ namespace OptimusLauncher
         }
     }
 }
+

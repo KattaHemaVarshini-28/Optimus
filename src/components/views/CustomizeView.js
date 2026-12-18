@@ -1,5 +1,57 @@
+import { brandStyles } from '../brandStyles.js';
+import { DEFAULT_DASHBOARD_URL, getPlanPresentation } from '../billingUtils.js';
 import { html, css, LitElement } from '../../assets/lit-core-2.7.4.min.js';
 import { unifiedPageStyles } from './sharedPageStyles.js';
+
+// Physical keys (KeyboardEvent.code) mapped to Electron accelerator names.
+const CODE_KEYS = {
+    ArrowUp: 'Up',
+    ArrowDown: 'Down',
+    ArrowLeft: 'Left',
+    ArrowRight: 'Right',
+    Enter: 'Enter',
+    NumpadEnter: 'Enter',
+    Space: 'Space',
+    Backspace: 'Backspace',
+    Delete: 'Delete',
+    Insert: 'Insert',
+    Home: 'Home',
+    End: 'End',
+    PageUp: 'PageUp',
+    PageDown: 'PageDown',
+    Minus: '-',
+    Equal: '=',
+    BracketLeft: '[',
+    BracketRight: ']',
+    Backslash: '\\',
+    Semicolon: ';',
+    Quote: "'",
+    Comma: ',',
+    Period: '.',
+    Slash: '/',
+    Backquote: '`',
+    NumpadAdd: 'numadd',
+    NumpadSubtract: 'numsub',
+    NumpadMultiply: 'nummult',
+    NumpadDivide: 'numdiv',
+    NumpadDecimal: 'numdec',
+};
+
+/**
+ * The accelerator key for a key press, or null if it can't be a shortcut.
+ * Uses the physical key so Option and Shift don't change it (Option+J types ∆ on a Mac),
+ * but keeps the printed letter for plain presses so non-US layouts record what the key shows.
+ */
+function shortcutKey(e) {
+    if (CODE_KEYS[e.code]) return CODE_KEYS[e.code];
+    if (/^F([1-9]|1\d|2[0-4])$/.test(e.code)) return e.code;
+    const numpad = /^Numpad(\d)$/.exec(e.code);
+    if (numpad) return `num${numpad[1]}`;
+    const key = /^(?:Key|Digit)([A-Z0-9])$/.exec(e.code);
+    if (!key) return null;
+    if (!e.altKey && !e.shiftKey && /^[a-z0-9]$/i.test(e.key)) return e.key.toUpperCase();
+    return key[1];
+}
 
 export class CustomizeView extends LitElement {
     static styles = [
@@ -128,6 +180,11 @@ export class CustomizeView extends LitElement {
                 font-size: var(--font-size-sm);
             }
 
+            .keybind-note {
+                color: var(--text-muted);
+                font-size: var(--font-size-xs);
+            }
+
             .keybind-input {
                 width: 140px;
                 text-align: center;
@@ -173,35 +230,191 @@ export class CustomizeView extends LitElement {
                 color: var(--danger);
             }
         `,
+        css`
+            .toggle-row {
+                padding: 12px 16px;
+                background: var(--bg-app);
+            }
+            .toggle-input {
+                accent-color: var(--brand-action);
+                width: 16px;
+                height: 16px;
+            }
+            .slider-input {
+                background: var(--border);
+                box-shadow: inset 0 1px 2px #0001;
+            }
+            .slider-input::-webkit-slider-thumb {
+                background: var(--neutral-ffffff, #ffffff);
+                border: 1px solid var(--neutral-d6d6d6, #d6d6d6);
+                box-shadow: 0 2px 4px #0002;
+                width: 18px;
+                height: 18px;
+            }
+            .keybind-row {
+                padding: 12px;
+                gap: 16px;
+            }
+            .warning-callout {
+                border-radius: 8px;
+                padding: 12px 16px;
+            }
+            .danger-surface {
+                border-color: color-mix(in srgb, var(--danger) 30%, var(--border));
+            }
+        `,
+        brandStyles,
+        css`
+            .unified-wrap {
+                display: grid;
+                grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+                align-items: start;
+                min-height: 0;
+                gap: 24px;
+            }
+            .keybind-row.recording {
+                background: var(--neutral-f1efff, #f1efff);
+                border-radius: 9px;
+                outline: 2px solid var(--accent);
+            }
+            .recording-hint-wrap {
+                display: grid;
+                grid-template-rows: 0fr;
+                opacity: 0;
+                transition:
+                    grid-template-rows 180ms ease,
+                    opacity 180ms ease;
+            }
+            .recording .recording-hint-wrap {
+                grid-template-rows: 1fr;
+                opacity: 1;
+            }
+            .recording-hint-clip {
+                min-height: 0;
+                overflow: hidden;
+            }
+            .recording-hint {
+                display: block;
+                color: var(--accent);
+                font-size: 11px;
+                padding-top: 5px;
+            }
+            @media (prefers-reduced-motion: reduce) {
+                .recording-hint-wrap {
+                    transition: none;
+                }
+            }
+            .keybind-row.recording .keybind-input {
+                border-color: var(--accent);
+                background: var(--neutral-ffffff, #ffffff);
+            }
+            .delete-data-dialog {
+                width: min(480px, calc(100% - 32px));
+                max-height: calc(100% - 32px);
+                overflow: auto;
+                padding: 28px;
+                border: 1px solid var(--neutral-d7d5e4, #d7d5e4);
+                border-radius: 18px;
+                background: linear-gradient(var(--neutral-ffffff, #ffffff), var(--neutral-fafafa, #fafafa));
+                color: var(--neutral-171717, #171717);
+                box-shadow: 0 20px 60px #0003;
+                -webkit-app-region: no-drag;
+            }
+            .delete-data-dialog::backdrop {
+                background: #17172566;
+            }
+            .delete-data-dialog h2 {
+                margin: 0 0 16px;
+                font-size: 22px;
+                font-weight: 500;
+            }
+            .delete-data-dialog p {
+                margin: 0 0 24px;
+                font-size: 14px;
+                line-height: 1.6;
+                color: var(--neutral-666666, #666666);
+            }
+            .delete-data-actions {
+                display: flex;
+                justify-content: space-between;
+                gap: 16px;
+            }
+            .account-settings {
+                grid-column: 1 / -1;
+            }
+            .account-row {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 16px;
+                flex-wrap: wrap;
+            }
+            .account-email {
+                color: var(--text-muted);
+                font-size: var(--font-size-sm);
+                overflow-wrap: anywhere;
+            }
+            .settings-column {
+                display: flex;
+                flex-direction: column;
+                gap: 24px;
+                min-width: 0;
+            }
+            .keybind-input {
+                flex-shrink: 0;
+            }
+            @media (max-width: 900px) {
+                .unified-wrap {
+                    grid-template-columns: minmax(0, 1fr);
+                }
+            }
+        `,
     ];
 
     static properties = {
+        _recordingAction: { state: true },
+        _shortcutConflict: { state: true },
+        _shortcutSaving: { state: true },
+        _shortcutError: { state: true },
+        onLogin: { type: Function },
+        onExternalLink: { type: Function },
+        _accountUser: { state: true },
+        _accountBilling: { state: true },
+        _dashboardUrl: { state: true },
+        _accountLoading: { state: true },
+        _accountBusy: { state: true },
+        _accountError: { state: true },
         selectedProfile: { type: String },
         selectedLanguage: { type: String },
         selectedImageQuality: { type: String },
+        theme: { type: String },
         layoutMode: { type: String },
         keybinds: { type: Object },
         googleSearchEnabled: { type: Boolean },
         backgroundTransparency: { type: Number },
         fontSize: { type: Number },
-        theme: { type: String },
-        audioMode: { type: String },
-        customPrompt: { type: String },
         onProfileChange: { type: Function },
         onLanguageChange: { type: Function },
         onImageQualityChange: { type: Function },
         onLayoutModeChange: { type: Function },
         isClearing: { type: Boolean },
-        isRestoring: { type: Boolean },
         clearStatusMessage: { type: String },
         clearStatusType: { type: String },
     };
 
     constructor() {
         super();
+        this._accountUser = null;
+        this._accountBilling = null;
+        this._dashboardUrl = DEFAULT_DASHBOARD_URL;
+        this._accountLoading = true;
+        this._accountBusy = false;
+        this._accountError = '';
+        this._loadAccount();
         this.selectedProfile = 'interview';
         this.selectedLanguage = 'en-US';
         this.selectedImageQuality = 'medium';
+        this.theme = 'dark';
         this.layoutMode = 'normal';
         this.keybinds = this.getDefaultKeybinds();
         this.onProfileChange = () => {};
@@ -210,30 +423,90 @@ export class CustomizeView extends LitElement {
         this.onLayoutModeChange = () => {};
         this.googleSearchEnabled = true;
         this.isClearing = false;
-        this.isRestoring = false;
         this.clearStatusMessage = '';
         this.clearStatusType = '';
-        this.backgroundTransparency = 0.8;
+        this.backgroundTransparency = 0.95;
         this.fontSize = 20;
         this.audioMode = 'speaker_only';
         this.customPrompt = '';
-        this.theme = 'dark';
         this._loadFromStorage();
     }
 
-    getThemes() {
-        return cheatingDaddy.theme.getAll();
+    async _loadAccount() {
+        try {
+            const result = await window.cheatingDaddy.auth.status();
+            this._accountUser = result.user;
+            this._accountBilling = result.billing || null;
+            if (result.dashboardUrl) this._dashboardUrl = result.dashboardUrl;
+            if (result.user) await cheatingDaddy.storage.updatePreference('lastOpenedLocal', false);
+        } catch (error) {
+            this._accountError = error.message || 'Could not check your login. Please try again.';
+        } finally {
+            this._accountLoading = false;
+        }
+    }
+
+    async _logout() {
+        if (this._accountBusy) return;
+        this._accountBusy = true;
+        this._accountError = '';
+        try {
+            await window.cheatingDaddy.auth.logout();
+        } catch (error) {
+            this._accountError = error.message || 'Could not complete logout. Please try again.';
+        } finally {
+            // The auth service always clears the local session, even when offline.
+            this._accountUser = null;
+            this._accountBilling = null;
+            this._accountBusy = false;
+        }
+    }
+
+    renderAccountSection() {
+        const plan = this._accountUser ? getPlanPresentation(this._accountBilling) : null;
+        return html`
+            <section class="surface account-settings">
+                <div class="account-row">
+                    <div>
+                        <div class="surface-title">Account settings</div>
+                        <div class="account-email">
+                            ${this._accountLoading ? 'Checking login…' : this._accountUser?.email || 'Log in to Optimus Cloud'}
+                        </div>
+                        ${plan ? html`<div class="account-email">${plan.badge} · ${plan.detail}</div>` : ''}
+                    </div>
+                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                        ${
+                            this._accountUser
+                                ? html`
+                                      <button class="reset-button" type="button" @click=${() => this.onExternalLink?.(this._dashboardUrl)}>
+                                          ${plan?.actionLabel || 'Open Dashboard'}
+                                      </button>
+                                  `
+                                : ''
+                        }
+                        <button
+                            class="reset-button"
+                            ?disabled=${this._accountLoading || this._accountBusy}
+                            @click=${() => (this._accountUser ? this._logout() : this.onLogin?.())}
+                        >
+                            ${this._accountBusy ? 'Logging out…' : this._accountUser ? 'Log out' : 'Log in'}
+                        </button>
+                    </div>
+                </div>
+                ${this._accountError ? html`<div class="status error" role="alert">${this._accountError}</div>` : ''}
+            </section>
+        `;
     }
 
     async _loadFromStorage() {
         try {
             const [prefs, keybinds] = await Promise.all([cheatingDaddy.storage.getPreferences(), cheatingDaddy.storage.getKeybinds()]);
+            this.theme = prefs.theme === 'light' ? 'light' : 'dark';
             this.googleSearchEnabled = prefs.googleSearchEnabled ?? true;
-            this.backgroundTransparency = prefs.backgroundTransparency ?? 0.8;
-            this.fontSize = prefs.fontSize ?? 20;
+            this.backgroundTransparency = prefs.backgroundTransparency ?? 0.95;
+            this.fontSize = Number.isFinite(Number(prefs.fontSize)) ? Number(prefs.fontSize) : 20;
             this.audioMode = prefs.audioMode ?? 'speaker_only';
             this.customPrompt = prefs.customPrompt ?? '';
-            this.theme = prefs.theme ?? 'dark';
             if (keybinds) {
                 this.keybinds = { ...this.getDefaultKeybinds(), ...keybinds };
             }
@@ -306,6 +579,7 @@ export class CustomizeView extends LitElement {
             scrollUp: isMac ? 'Cmd+Shift+Up' : 'Ctrl+Shift+Up',
             scrollDown: isMac ? 'Cmd+Shift+Down' : 'Ctrl+Shift+Down',
             emergencyErase: isMac ? 'Cmd+Shift+E' : 'Ctrl+Shift+E',
+            freeTyping: isMac ? 'Cmd+Shift+Space' : 'Ctrl+Shift+Space',
         };
     }
 
@@ -318,11 +592,17 @@ export class CustomizeView extends LitElement {
             { key: 'toggleVisibility', name: 'Toggle Visibility', description: 'Show or hide the app window' },
             { key: 'toggleClickThrough', name: 'Toggle Click-through', description: 'Enable or disable click-through mode' },
             { key: 'nextStep', name: 'Ask Next Step', description: 'Take screenshot and ask for next step' },
-            { key: 'previousResponse', name: 'Previous Response', description: 'Move to previous AI response' },
-            { key: 'nextResponse', name: 'Next Response', description: 'Move to next AI response' },
-            { key: 'scrollUp', name: 'Scroll Response Up', description: 'Scroll response content upward' },
-            { key: 'scrollDown', name: 'Scroll Response Down', description: 'Scroll response content downward' },
-            { key: 'emergencyErase', name: 'Emergency Erase & Exit', description: 'Instantly clear data and close app' },
+            { key: 'previousResponse', name: 'Previous Response', description: 'Move to previous AI response', liveOnly: true },
+            { key: 'nextResponse', name: 'Next Response', description: 'Move to next AI response', liveOnly: true },
+            { key: 'scrollUp', name: 'Scroll Response Up', description: 'Scroll response content upward', liveOnly: true },
+            { key: 'scrollDown', name: 'Scroll Response Down', description: 'Scroll response content downward', liveOnly: true },
+            {
+                key: 'freeTyping',
+                name: 'Focus-Free Typing',
+                description: 'Type into the input without leaving your current app',
+                liveOnly: true,
+            },
+            { key: 'emergencyErase', name: 'Hide Window to Background', description: 'Hide the window without stopping the session' },
         ];
     }
 
@@ -365,13 +645,6 @@ export class CustomizeView extends LitElement {
         this.requestUpdate();
     }
 
-    async handleThemeChange(e) {
-        this.theme = e.target.value;
-        await cheatingDaddy.theme.save(this.theme);
-        this.updateBackgroundAppearance();
-        this.requestUpdate();
-    }
-
     async handleGoogleSearchChange(e) {
         this.googleSearchEnabled = e.target.checked;
         await cheatingDaddy.storage.updatePreference('googleSearchEnabled', this.googleSearchEnabled);
@@ -394,8 +667,7 @@ export class CustomizeView extends LitElement {
     }
 
     updateBackgroundAppearance() {
-        const colors = cheatingDaddy.theme.get(this.theme);
-        cheatingDaddy.theme.applyBackgrounds(colors.background, this.backgroundTransparency);
+        cheatingDaddy.appearance.applyTransparency(this.backgroundTransparency);
     }
 
     async handleFontSizeChange(e) {
@@ -409,60 +681,102 @@ export class CustomizeView extends LitElement {
         document.documentElement.style.setProperty('--response-font-size', `${this.fontSize}px`);
     }
 
-    handleKeybindChange(action, value) {
-        this.keybinds = { ...this.keybinds, [action]: value };
-        this.saveKeybinds();
-        this.requestUpdate();
+    connectedCallback() {
+        super.connectedCallback();
+        this._cancelRecordingOnBlur = () => this.finishShortcutRecording();
+        window.addEventListener('blur', this._cancelRecordingOnBlur);
+    }
+
+    disconnectedCallback() {
+        this.finishShortcutRecording();
+        window.removeEventListener('blur', this._cancelRecordingOnBlur);
+        super.disconnectedCallback();
+    }
+
+    finishShortcutRecording() {
+        if (!this._recordingAction) return;
+        this._recordingAction = null;
+        this._shortcutConflict = null;
+        this.shadowRoot.querySelector('.shortcut-conflict-dialog')?.close();
+        window.require('electron').ipcRenderer.sendSync('shortcut-recording', false);
+        this.shadowRoot.activeElement?.blur();
     }
 
     handleKeybindFocus(e) {
-        e.target.placeholder = 'Press key combination...';
-        e.target.select();
+        if (this._shortcutSaving) return;
+        const suspended = window.require('electron').ipcRenderer.sendSync('shortcut-recording', true);
+        if (!suspended) {
+            e.target.blur();
+            return;
+        }
+        this._recordingAction = e.target.dataset.action;
+        this._shortcutError = '';
+    }
+
+    async commitShortcut(action, value, conflicts = []) {
+        if (this._shortcutSaving) return;
+        this._shortcutSaving = true;
+        const next = { ...this.keybinds, [action]: value };
+        for (const key of conflicts) next[key] = '';
+        try {
+            const result = await cheatingDaddy.storage.setKeybinds(next);
+            if (!result?.success) throw new Error('Could not save shortcut');
+            this.keybinds = next;
+            window.require('electron').ipcRenderer.send('update-keybinds', next);
+            this.finishShortcutRecording();
+        } catch {
+            this._shortcutError = 'Could not save the shortcut. Please try again.';
+        } finally {
+            this._shortcutSaving = false;
+        }
+    }
+
+    async selectShortcut(action, value) {
+        // Every shortcut is off while recording, so this only fails for keys Electron rejects or another app holds.
+        const check = await window.require('electron').ipcRenderer.invoke('shortcut-check', value);
+        if (!check?.ok || this._recordingAction !== action) {
+            if (this._recordingAction === action) this._shortcutError = `${value} can't be used. Another app may be using it.`;
+            return;
+        }
+        this._shortcutError = '';
+        const normalize = shortcut => shortcut.toLowerCase().split('+').sort().join('+');
+        const conflicts = Object.entries(this.keybinds)
+            .filter(([key, shortcut]) => key !== action && shortcut && normalize(shortcut) === normalize(value))
+            .map(([key]) => key);
+        if (conflicts.length) {
+            this._shortcutConflict = { action, value, conflicts };
+            await this.updateComplete;
+            this.shadowRoot.querySelector('.shortcut-conflict-dialog').showModal();
+        } else await this.commitShortcut(action, value);
     }
 
     handleKeybindInput(e) {
         e.preventDefault();
+        e.stopPropagation();
+        if (!this._recordingAction || this._shortcutSaving || e.repeat) return;
+        if (e.key === 'Escape') {
+            this.finishShortcutRecording();
+            return;
+        }
+        if (e.key === 'Tab') {
+            this.finishShortcutRecording();
+            return;
+        }
         const modifiers = [];
         if (e.ctrlKey) modifiers.push('Ctrl');
         if (e.metaKey) modifiers.push('Cmd');
         if (e.altKey) modifiers.push('Alt');
         if (e.shiftKey) modifiers.push('Shift');
-        let mainKey = e.key;
-
-        switch (e.code) {
-            case 'ArrowUp':
-                mainKey = 'Up';
-                break;
-            case 'ArrowDown':
-                mainKey = 'Down';
-                break;
-            case 'ArrowLeft':
-                mainKey = 'Left';
-                break;
-            case 'ArrowRight':
-                mainKey = 'Right';
-                break;
-            case 'Enter':
-                mainKey = 'Enter';
-                break;
-            case 'Space':
-                mainKey = 'Space';
-                break;
-            case 'Backslash':
-                mainKey = '\\';
-                break;
-            default:
-                if (e.key.length === 1) mainKey = e.key.toUpperCase();
-                break;
-        }
-
         if (['Control', 'Meta', 'Alt', 'Shift'].includes(e.key)) return;
+        const mainKey = shortcutKey(e);
+        if (!mainKey) {
+            this._shortcutError = "That key can't be used in a shortcut.";
+            return;
+        }
 
         const action = e.target.dataset.action;
         const keybind = [...modifiers, mainKey].join('+');
-        this.handleKeybindChange(action, keybind);
-        e.target.value = keybind;
-        e.target.blur();
+        void this.selectShortcut(action, keybind);
     }
 
     async resetKeybinds() {
@@ -473,71 +787,6 @@ export class CustomizeView extends LitElement {
             ipcRenderer.send('update-keybinds', this.keybinds);
         }
         this.requestUpdate();
-    }
-
-    async restoreAllSettings() {
-        if (this.isRestoring) return;
-        this.isRestoring = true;
-        this.clearStatusMessage = '';
-        this.clearStatusType = '';
-        this.requestUpdate();
-        try {
-            // Restore all preferences to defaults
-            const defaults = {
-                customPrompt: '',
-                selectedProfile: 'interview',
-                selectedLanguage: 'en-US',
-                selectedScreenshotInterval: '5',
-                selectedImageQuality: 'medium',
-                audioMode: 'speaker_only',
-                fontSize: 20,
-                backgroundTransparency: 0.8,
-                googleSearchEnabled: false,
-                theme: 'dark',
-            };
-            for (const [key, value] of Object.entries(defaults)) {
-                await cheatingDaddy.storage.updatePreference(key, value);
-            }
-
-            // Restore keybinds
-            this.keybinds = this.getDefaultKeybinds();
-            await cheatingDaddy.storage.setKeybinds(null);
-            if (window.require) {
-                const { ipcRenderer } = window.require('electron');
-                ipcRenderer.send('update-keybinds', this.keybinds);
-            }
-
-            // Apply to local state
-            this.selectedProfile = defaults.selectedProfile;
-            this.selectedLanguage = defaults.selectedLanguage;
-            this.selectedImageQuality = defaults.selectedImageQuality;
-            this.audioMode = defaults.audioMode;
-            this.fontSize = defaults.fontSize;
-            this.backgroundTransparency = defaults.backgroundTransparency;
-            this.googleSearchEnabled = defaults.googleSearchEnabled;
-            this.customPrompt = defaults.customPrompt;
-            this.theme = defaults.theme;
-
-            // Notify parent callbacks
-            this.onProfileChange(defaults.selectedProfile);
-            this.onLanguageChange(defaults.selectedLanguage);
-            this.onImageQualityChange(defaults.selectedImageQuality);
-
-            // Apply visual changes
-            this.updateBackgroundAppearance();
-            this.updateFontSize();
-            await cheatingDaddy.theme.save(defaults.theme);
-
-            this.clearStatusMessage = 'All settings restored to defaults';
-            this.clearStatusType = 'success';
-        } catch (error) {
-            console.error('Error restoring settings:', error);
-            this.clearStatusMessage = `Error restoring settings: ${error.message}`;
-            this.clearStatusType = 'error';
-        } finally {
-            this.isRestoring = false;
-            this.requestUpdate();
-        }
     }
 
     async clearLocalData() {
@@ -626,9 +875,22 @@ export class CustomizeView extends LitElement {
                 <div class="surface-title">Appearance</div>
                 <div class="form-grid">
                     <div class="form-group">
-                        <label class="form-label">Theme</label>
-                        <select class="control" .value=${this.theme} @change=${this.handleThemeChange}>
-                            ${this.getThemes().map(theme => html`<option value=${theme.value}>${theme.name}</option>`)}
+                        <label class="form-label" for="theme-choice">Theme</label>
+                        <select
+                            id="theme-choice"
+                            class="control"
+                            .value=${this.theme}
+                            @change=${async event => {
+                                const theme = event.target.value === 'light' ? 'light' : 'dark';
+                                const result = await cheatingDaddy.storage.updatePreference('theme', theme);
+                                if (result.success) {
+                                    this.theme = theme;
+                                    cheatingDaddy.appearance.applyTheme(theme);
+                                } else event.target.value = this.theme;
+                            }}
+                        >
+                            <option value="light">Light</option>
+                            <option value="dark">Dark</option>
                         </select>
                     </div>
                     <div class="form-group slider-wrap">
@@ -672,22 +934,36 @@ export class CustomizeView extends LitElement {
                 <div class="surface-title">Keyboard Shortcuts</div>
                 ${this.getKeybindActions().map(
                     action => html`
-                        <div class="keybind-row">
-                            <span class="keybind-name">${action.name}</span>
+                        <div class="keybind-row ${this._recordingAction === action.key ? 'recording' : ''}">
+                            <span class="keybind-name"
+                                >${action.name}${action.liveOnly ? html` <span class="keybind-note">(works only during a live session)</span>` : ''}
+                                <span class="recording-hint-wrap" aria-hidden=${this._recordingAction !== action.key}>
+                                    <span class="recording-hint-clip"
+                                        ><small class="recording-hint">Recording — press a shortcut. Esc to cancel.</small></span
+                                    >
+                                </span>
+                            </span>
                             <input
                                 type="text"
                                 class="control keybind-input"
-                                .value=${this.keybinds[action.key]}
+                                .value=${this._recordingAction === action.key ? '' : this.keybinds[action.key] || ''}
+                                placeholder=${this._recordingAction === action.key ? 'Press shortcut…' : 'Not assigned'}
+                                aria-label=${`Shortcut for ${action.name}`}
+                                ?disabled=${this._shortcutSaving}
                                 data-action=${action.key}
                                 @keydown=${this.handleKeybindInput}
                                 @focus=${this.handleKeybindFocus}
+                                @blur=${() => {
+                                    if (!this._shortcutConflict && !this._shortcutSaving) this.finishShortcutRecording();
+                                }}
                                 readonly
                             />
                         </div>
                     `
                 )}
+                ${this._shortcutError ? html`<p role="alert">${this._shortcutError}</p>` : ''}
                 <div style="margin-top: var(--space-sm);">
-                    <button class="control" style="width:auto;padding:8px 10px;" @click=${this.resetKeybinds}>Reset to defaults</button>
+                    <button class="reset-button" ?disabled=${this._shortcutSaving} @click=${this.resetKeybinds}>Reset to defaults</button>
                 </div>
             </section>
         `;
@@ -698,10 +974,11 @@ export class CustomizeView extends LitElement {
             <section class="surface danger-surface">
                 <div class="surface-title danger">Privacy and Data</div>
                 <div style="display:flex;gap:var(--space-sm);flex-wrap:wrap;">
-                    <button class="danger-button" @click=${this.restoreAllSettings} ?disabled=${this.isRestoring}>
-                        ${this.isRestoring ? 'Restoring...' : 'Restore all settings'}
-                    </button>
-                    <button class="danger-button" @click=${this.clearLocalData} ?disabled=${this.isClearing}>
+                    <button
+                        class="danger-button"
+                        @click=${() => this.shadowRoot.querySelector('#delete-data-dialog').showModal()}
+                        ?disabled=${this.isClearing}
+                    >
                         ${this.isClearing ? 'Clearing...' : 'Delete all data'}
                     </button>
                 </div>
@@ -718,11 +995,61 @@ export class CustomizeView extends LitElement {
         return html`
             <div class="unified-page">
                 <div class="unified-wrap">
-                    <div class="page-title">Settings</div>
-                    ${this.renderAudioSection()} ${this.renderLanguageSection()} ${this.renderAppearanceSection()} ${this.renderKeyboardSection()}
-                    ${this.renderPrivacySection()}
+                    ${this.renderAccountSection()}
+                    <div class="settings-column">${this.renderAudioSection()} ${this.renderLanguageSection()} ${this.renderAppearanceSection()}</div>
+                    <div class="settings-column">${this.renderKeyboardSection()} ${this.renderPrivacySection()}</div>
                 </div>
             </div>
+            <dialog
+                class="delete-data-dialog shortcut-conflict-dialog"
+                aria-labelledby="shortcut-conflict-title"
+                @cancel=${event => {
+                    event.preventDefault();
+                    if (!this._shortcutSaving) this.finishShortcutRecording();
+                }}
+            >
+                <h2 id="shortcut-conflict-title">Reassign shortcut?</h2>
+                <p>
+                    ${this._shortcutConflict?.value} is already assigned to
+                    ${this._shortcutConflict?.conflicts.map(key => this.getKeybindActions().find(action => action.key === key)?.name || key).join(', ')}.
+                    Use it for ${this.getKeybindActions().find(action => action.key === this._shortcutConflict?.action)?.name} instead? The previous
+                    assignment will be cleared.
+                </p>
+                <div class="delete-data-actions">
+                    <button type="button" autofocus ?disabled=${this._shortcutSaving} @click=${() => this.finishShortcutRecording()}>Cancel</button>
+                    <button
+                        class="btn-primary"
+                        type="button"
+                        ?disabled=${this._shortcutSaving}
+                        @click=${() => {
+                            const { action, value, conflicts } = this._shortcutConflict;
+                            return this.commitShortcut(action, value, conflicts);
+                        }}
+                    >
+                        Confirm
+                    </button>
+                </div>
+                ${this._shortcutError ? html`<p role="alert">${this._shortcutError}</p>` : ''}
+            </dialog>
+            <dialog id="delete-data-dialog" class="delete-data-dialog" aria-labelledby="delete-data-title" aria-describedby="delete-data-description">
+                <h2 id="delete-data-title">Delete all data?</h2>
+                <p id="delete-data-description">
+                    All your local data will be deleted and you will be logged out. The app will close after deletion. This cannot be undone.
+                </p>
+                <div class="delete-data-actions">
+                    <button type="button" autofocus @click=${() => this.shadowRoot.querySelector('#delete-data-dialog').close()}>Cancel</button>
+                    <button
+                        class="danger-button"
+                        type="button"
+                        @click=${() => {
+                            this.shadowRoot.querySelector('#delete-data-dialog').close();
+                            return this.clearLocalData();
+                        }}
+                    >
+                        Confirm
+                    </button>
+                </div>
+            </dialog>
         `;
     }
 }

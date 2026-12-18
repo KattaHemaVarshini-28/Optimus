@@ -1,11 +1,13 @@
-const { BrowserWindow, globalShortcut, ipcMain, screen } = require('electron');
+const { app, BrowserWindow, globalShortcut, ipcMain, screen } = require('electron');
 const path = require('node:path');
 const storage = require('../storage');
+const { cancelScreenshot } = require('./screenshot-picker');
+const { getWindowBounds, getAutoZoomFactor, manageWindowZoom, rememberWindowSizes } = require('./window-size');
+const freeTyping = require('./free-typing');
 
 let mouseEventsIgnored = false;
-
-const DEFAULT_MAIN_WINDOW_SIZE = { width: 1100, height: 800 };
-const MIN_WINDOW_SIZE = { width: 700, height: 320 };
+let shortcutRecording = false;
+let liveViewActive = false;
 
 function getMoveIncrement(mainWindow) {
     try {
@@ -36,22 +38,27 @@ function moveWindow(mainWindow, dx, dy) {
 }
 
 function createWindow(sendToRenderer, geminiSessionRef) {
-    let windowWidth = DEFAULT_MAIN_WINDOW_SIZE.width;
-    let windowHeight = DEFAULT_MAIN_WINDOW_SIZE.height;
-
+    const initialMode = !storage.getConfig().onboarded || (!app.isPackaged && app.commandLine.hasSwitch('onboarding')) ? 'onboarding' : 'main';
+    const initialBounds = getWindowBounds(storage, initialMode, screen);
+    const initialZoom = getAutoZoomFactor(initialBounds.workArea);
     const shouldStartHidden = process.env.OPTIMUS_HIDDEN === '1' || process.env.CHEATING_DADDY_HIDDEN === '1';
 
     const mainWindow = new BrowserWindow({
-        width: windowWidth,
-        height: windowHeight,
-        minWidth: MIN_WINDOW_SIZE.width,
-        minHeight: MIN_WINDOW_SIZE.height,
-        resizable: true,
+        x: initialBounds.x,
+        y: initialBounds.y,
+        width: initialBounds.width,
+        height: initialBounds.height,
+        minWidth: initialBounds.minWidth,
+        minHeight: initialBounds.minHeight,
+        resizable: initialMode !== 'onboarding',
+        maximizable: initialMode !== 'onboarding',
+        fullscreenable: initialMode !== 'onboarding',
         frame: false,
         transparent: true,
         hasShadow: false,
         show: !shouldStartHidden,
         alwaysOnTop: process.platform === 'win32',
+        ...(process.platform === 'win32' ? { icon: path.join(__dirname, '../assets/logo.ico') } : {}),
         webPreferences: {
             nodeIntegration: true,
             contextIsolation: false, // TODO: change to true
@@ -59,6 +66,7 @@ function createWindow(sendToRenderer, geminiSessionRef) {
             enableBlinkFeatures: 'GetDisplayMedia',
             webSecurity: true,
             allowRunningInsecureContent: false,
+            zoomFactor: initialZoom,
         },
         backgroundColor: '#00000000',
     });
@@ -108,12 +116,11 @@ function createWindow(sendToRenderer, geminiSessionRef) {
 
     mainWindow.loadFile(path.join(__dirname, '../index.html'));
 
-    // Initialize keybinds immediately and on dom-ready
     const initShortcuts = () => {
+        if (mainWindow.isDestroyed()) return;
         const defaultKeybinds = getDefaultKeybinds();
         let keybinds = defaultKeybinds;
 
-        // Load keybinds from storage
         const savedKeybinds = storage.getKeybinds();
         if (savedKeybinds) {
             keybinds = { ...defaultKeybinds, ...savedKeybinds };
@@ -125,12 +132,14 @@ function createWindow(sendToRenderer, geminiSessionRef) {
     initShortcuts();
 
     mainWindow.webContents.once('dom-ready', () => {
-        initShortcuts();
+        setTimeout(() => {
+            initShortcuts();
+        }, 150);
     });
 
     // In-window keyboard shortcuts fallback
     mainWindow.webContents.on('before-input-event', (event, input) => {
-        if (input.type !== 'keyDown') return;
+        if (input.type !== 'keyDown' || shortcutRecording) return;
 
         const isMac = process.platform === 'darwin';
         const modKey = isMac ? input.meta : input.control;
@@ -141,6 +150,8 @@ function createWindow(sendToRenderer, geminiSessionRef) {
             event.preventDefault();
             console.log('In-window Ctrl+Shift+E triggered - minimizing/hiding window (app stays running)');
             if (mainWindow && !mainWindow.isDestroyed()) {
+                freeTyping.release();
+                cancelScreenshot();
                 mainWindow.hide();
             }
             return;
@@ -177,7 +188,7 @@ function createWindow(sendToRenderer, geminiSessionRef) {
         }
     });
 
-    setupWindowIpcHandlers(mainWindow, sendToRenderer, geminiSessionRef);
+    setupWindowIpcHandlers(mainWindow, sendToRenderer, geminiSessionRef, initialMode);
 
     return mainWindow;
 }
@@ -197,6 +208,7 @@ function getDefaultKeybinds() {
         scrollUp: isMac ? 'Cmd+Shift+Up' : 'Ctrl+Shift+Up',
         scrollDown: isMac ? 'Cmd+Shift+Down' : 'Ctrl+Shift+Down',
         emergencyErase: isMac ? 'Cmd+Shift+E' : 'Ctrl+Shift+E',
+        freeTyping: isMac ? 'Cmd+Shift+Space' : 'Ctrl+Shift+Space',
     };
 }
 
@@ -206,13 +218,16 @@ function updateGlobalShortcuts(keybinds, mainWindow, sendToRenderer, geminiSessi
     console.log('Updating global shortcuts with:', effectiveKeybinds);
 
     // Unregister all existing shortcuts
+    freeTyping.release();
     try {
         globalShortcut.unregisterAll();
     } catch (e) {
         console.warn('Error unregistering shortcuts:', e);
     }
+    if (shortcutRecording || !mainWindow || mainWindow.isDestroyed()) return;
 
     const isMac = process.platform === 'darwin';
+    const isAlive = () => Boolean(mainWindow && !mainWindow.isDestroyed());
 
     const movementActions = {
         moveUp: () => moveWindow(mainWindow, 0, -getMoveIncrement(mainWindow)),
@@ -222,7 +237,6 @@ function updateGlobalShortcuts(keybinds, mainWindow, sendToRenderer, geminiSessi
     };
 
     // Register movement shortcuts: register primary keybind AND alternate modifier
-    // This ensures movement works even if an active app (like a text editor) intercepts Ctrl+Arrow
     const moveKeyPairs = [
         { action: 'moveUp', primary: effectiveKeybinds.moveUp || (isMac ? 'Alt+Up' : 'Ctrl+Up'), alt: isMac ? 'Ctrl+Up' : 'Alt+Up' },
         { action: 'moveDown', primary: effectiveKeybinds.moveDown || (isMac ? 'Alt+Down' : 'Ctrl+Down'), alt: isMac ? 'Ctrl+Down' : 'Alt+Down' },
@@ -244,7 +258,7 @@ function updateGlobalShortcuts(keybinds, mainWindow, sendToRenderer, geminiSessi
             try {
                 const altOk = globalShortcut.register(alt, handler);
                 console.log(`Registered ${action} (alt: ${alt}): success=${altOk}`);
-            } catch (error) {
+            } catch {
                 // Ignore duplicate or failed alternate registrations
             }
         }
@@ -254,13 +268,14 @@ function updateGlobalShortcuts(keybinds, mainWindow, sendToRenderer, geminiSessi
     if (effectiveKeybinds.toggleVisibility) {
         try {
             globalShortcut.register(effectiveKeybinds.toggleVisibility, () => {
-                if (!mainWindow || mainWindow.isDestroyed()) return;
+                if (!isAlive()) return;
                 if (mainWindow.isMinimized()) {
                     mainWindow.restore();
                     mainWindow.show();
                     return;
                 }
-                if (mainWindow.isVisible()) {
+                if (cancelScreenshot() || mainWindow.isVisible()) {
+                    freeTyping.release();
                     mainWindow.hide();
                 } else {
                     mainWindow.showInactive();
@@ -276,7 +291,7 @@ function updateGlobalShortcuts(keybinds, mainWindow, sendToRenderer, geminiSessi
     if (effectiveKeybinds.toggleClickThrough) {
         try {
             globalShortcut.register(effectiveKeybinds.toggleClickThrough, () => {
-                if (!mainWindow || mainWindow.isDestroyed()) return;
+                if (!isAlive()) return;
                 mouseEventsIgnored = !mouseEventsIgnored;
                 if (mouseEventsIgnored) {
                     mainWindow.setIgnoreMouseEvents(true, { forward: true });
@@ -285,7 +300,9 @@ function updateGlobalShortcuts(keybinds, mainWindow, sendToRenderer, geminiSessi
                     mainWindow.setIgnoreMouseEvents(false);
                     console.log('Mouse events enabled');
                 }
-                mainWindow.webContents.send('click-through-toggled', mouseEventsIgnored);
+                if (!mainWindow.webContents.isDestroyed()) {
+                    mainWindow.webContents.send('click-through-toggled', mouseEventsIgnored);
+                }
             });
             console.log(`Registered toggleClickThrough: ${effectiveKeybinds.toggleClickThrough}`);
         } catch (error) {
@@ -297,13 +314,11 @@ function updateGlobalShortcuts(keybinds, mainWindow, sendToRenderer, geminiSessi
     if (effectiveKeybinds.nextStep) {
         try {
             globalShortcut.register(effectiveKeybinds.nextStep, async () => {
-                if (!mainWindow || mainWindow.isDestroyed()) return;
+                if (!isAlive() || mainWindow.webContents.isDestroyed()) return;
                 console.log('Next step shortcut triggered');
                 try {
-                    const isMac = process.platform === 'darwin';
                     const shortcutKey = isMac ? 'cmd+enter' : 'ctrl+enter';
-
-                    mainWindow.webContents.executeJavaScript(`
+                    await mainWindow.webContents.executeJavaScript(`
                         if (typeof cheatingDaddy !== 'undefined' && typeof cheatingDaddy.handleShortcut === 'function') {
                             cheatingDaddy.handleShortcut('${shortcutKey}');
                         }
@@ -322,6 +337,7 @@ function updateGlobalShortcuts(keybinds, mainWindow, sendToRenderer, geminiSessi
     if (effectiveKeybinds.previousResponse) {
         try {
             globalShortcut.register(effectiveKeybinds.previousResponse, () => {
+                if (!isAlive()) return;
                 console.log('Previous response shortcut triggered');
                 sendToRenderer('navigate-previous-response');
             });
@@ -335,6 +351,7 @@ function updateGlobalShortcuts(keybinds, mainWindow, sendToRenderer, geminiSessi
     if (effectiveKeybinds.nextResponse) {
         try {
             globalShortcut.register(effectiveKeybinds.nextResponse, () => {
+                if (!isAlive()) return;
                 console.log('Next response shortcut triggered');
                 sendToRenderer('navigate-next-response');
             });
@@ -348,6 +365,7 @@ function updateGlobalShortcuts(keybinds, mainWindow, sendToRenderer, geminiSessi
     if (effectiveKeybinds.scrollUp) {
         try {
             globalShortcut.register(effectiveKeybinds.scrollUp, () => {
+                if (!isAlive()) return;
                 console.log('Scroll up shortcut triggered');
                 sendToRenderer('scroll-response-up');
             });
@@ -361,12 +379,26 @@ function updateGlobalShortcuts(keybinds, mainWindow, sendToRenderer, geminiSessi
     if (effectiveKeybinds.scrollDown) {
         try {
             globalShortcut.register(effectiveKeybinds.scrollDown, () => {
+                if (!isAlive()) return;
                 console.log('Scroll down shortcut triggered');
                 sendToRenderer('scroll-response-down');
             });
             console.log(`Registered scrollDown: ${effectiveKeybinds.scrollDown}`);
         } catch (error) {
             console.error(`Failed to register scrollDown (${effectiveKeybinds.scrollDown}):`, error);
+        }
+    }
+
+    // Focus-free typing: live view only, and only while the window is showing
+    if (effectiveKeybinds.freeTyping) {
+        try {
+            globalShortcut.register(effectiveKeybinds.freeTyping, () => {
+                if (!isAlive() || !liveViewActive || !mainWindow.isVisible()) return;
+                freeTyping.toggle(effectiveKeybinds.freeTyping);
+            });
+            console.log(`Registered freeTyping: ${effectiveKeybinds.freeTyping}`);
+        } catch (error) {
+            console.error(`Failed to register freeTyping (${effectiveKeybinds.freeTyping}):`, error);
         }
     }
 
@@ -377,6 +409,8 @@ function updateGlobalShortcuts(keybinds, mainWindow, sendToRenderer, geminiSessi
             globalShortcut.register(effectiveKeybinds.emergencyErase, () => {
                 console.log('Ctrl+Shift+E triggered - minimizing/hiding window (not stopping)');
                 if (mainWindow && !mainWindow.isDestroyed()) {
+                    freeTyping.release();
+                    cancelScreenshot();
                     mainWindow.hide();
                 }
             });
@@ -404,10 +438,81 @@ function updateGlobalShortcuts(keybinds, mainWindow, sendToRenderer, geminiSessi
     }
 }
 
-function setupWindowIpcHandlers(mainWindow, sendToRenderer, geminiSessionRef) {
-    ipcMain.on('view-changed', (event, view) => {
-        if (!mainWindow.isDestroyed()) {
+function setupWindowIpcHandlers(mainWindow, sendToRenderer, geminiSessionRef, initialMode = 'main') {
+    const windowSizes = rememberWindowSizes(mainWindow, storage, screen, initialMode);
+    manageWindowZoom(mainWindow, screen, () => shortcutRecording);
+    const setRecording = recording => {
+        shortcutRecording = recording;
+        if (!mainWindow.webContents.isDestroyed()) mainWindow.webContents.setIgnoreMenuShortcuts(recording);
+        if (recording) {
+            freeTyping.release();
+            globalShortcut.unregisterAll();
+        } else if (!mainWindow.isDestroyed()) {
+            updateGlobalShortcuts({ ...getDefaultKeybinds(), ...storage.getKeybinds() }, mainWindow, sendToRenderer, geminiSessionRef);
+        }
+    };
+
+    // Synchronous acknowledgement ensures shortcuts are suspended before the next key press.
+    const onShortcutRecording = (event, recording) => {
+        if (
+            mainWindow.isDestroyed() ||
+            event.sender !== mainWindow.webContents ||
+            event.senderFrame !== mainWindow.webContents.mainFrame ||
+            typeof recording !== 'boolean'
+        ) {
+            event.returnValue = false;
+            return;
+        }
+        setRecording(recording);
+        event.returnValue = true;
+    };
+    ipcMain.on('shortcut-recording', onShortcutRecording);
+
+    ipcMain.removeHandler('shortcut-check');
+    ipcMain.handle('shortcut-check', (event, accelerator) => {
+        if (
+            mainWindow.isDestroyed() ||
+            event.sender !== mainWindow.webContents ||
+            event.senderFrame !== mainWindow.webContents.mainFrame ||
+            !shortcutRecording ||
+            typeof accelerator !== 'string' ||
+            accelerator.length > 64
+        ) {
+            return { ok: false };
+        }
+        try {
+            if (!globalShortcut.register(accelerator, () => {})) return { ok: false };
+            globalShortcut.unregister(accelerator);
+            return { ok: true };
+        } catch {
+            return { ok: false };
+        }
+    });
+
+    freeTyping.attach({
+        isAlive: () => !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed(),
+        send: (channel, payload) => mainWindow.webContents.send(channel, payload),
+    });
+    const endFreeTyping = () => freeTyping.release();
+    mainWindow.on('focus', endFreeTyping);
+    mainWindow.on('hide', endFreeTyping);
+    mainWindow.webContents.on('did-start-loading', endFreeTyping);
+    mainWindow.webContents.on('render-process-gone', endFreeTyping);
+
+    const restoreShortcuts = () => {
+        if (shortcutRecording) setRecording(false);
+    };
+    mainWindow.on('blur', restoreShortcuts);
+    mainWindow.webContents.on('did-start-loading', restoreShortcuts);
+    mainWindow.webContents.on('render-process-gone', restoreShortcuts);
+
+    const onViewChanged = (event, view) => {
+        if (!mainWindow.isDestroyed() && event.sender === mainWindow.webContents && typeof view === 'string') {
+            if (view !== 'customize') restoreShortcuts();
             const isLiveMode = view === 'assistant';
+            liveViewActive = isLiveMode;
+            if (!isLiveMode) freeTyping.release();
+            windowSizes.setMode(view === 'onboarding' ? 'onboarding' : isLiveMode ? 'live' : 'main');
 
             if (process.platform !== 'win32') {
                 mainWindow.setAlwaysOnTop(isLiveMode);
@@ -418,21 +523,59 @@ function setupWindowIpcHandlers(mainWindow, sendToRenderer, geminiSessionRef) {
                 mainWindow.setIgnoreMouseEvents(false);
             }
         }
-    });
+    };
+    ipcMain.on('view-changed', onViewChanged);
 
+    ipcMain.removeHandler('window-minimize');
     ipcMain.handle('window-minimize', () => {
         if (!mainWindow.isDestroyed()) {
             mainWindow.minimize();
         }
     });
 
-    ipcMain.handle('toggle-window-visibility', async event => {
+    ipcMain.removeHandler('window-maximize');
+    ipcMain.handle('window-maximize', event => {
+        if (mainWindow.isDestroyed() || event.sender !== mainWindow.webContents || !mainWindow.isMaximizable()) return;
+        if (mainWindow.isMaximized()) mainWindow.unmaximize();
+        else mainWindow.maximize();
+    });
+
+    let headerDrag = null;
+    const onDragStart = event => {
+        if (mainWindow.isDestroyed() || event.sender !== mainWindow.webContents || mainWindow.isMaximized()) return;
+        headerDrag = { cursor: screen.getCursorScreenPoint(), position: mainWindow.getPosition() };
+    };
+    const onDragMove = event => {
+        if (mainWindow.isDestroyed() || event.sender !== mainWindow.webContents || !headerDrag) return;
+        const cursor = screen.getCursorScreenPoint();
+        mainWindow.setPosition(headerDrag.position[0] + cursor.x - headerDrag.cursor.x, headerDrag.position[1] + cursor.y - headerDrag.cursor.y);
+    };
+    const onDragEnd = event => {
+        if (!mainWindow.isDestroyed() && event.sender === mainWindow.webContents) headerDrag = null;
+    };
+    ipcMain.on('window-drag-start', onDragStart);
+    ipcMain.on('window-drag-move', onDragMove);
+    ipcMain.on('window-drag-end', onDragEnd);
+    mainWindow.on('blur', () => {
+        headerDrag = null;
+    });
+
+    const onUpdateKeybinds = (event, newKeybinds) => {
+        if (!mainWindow.isDestroyed()) {
+            updateGlobalShortcuts(newKeybinds, mainWindow, sendToRenderer, geminiSessionRef);
+        }
+    };
+    ipcMain.on('update-keybinds', onUpdateKeybinds);
+
+    ipcMain.removeHandler('toggle-window-visibility');
+    ipcMain.handle('toggle-window-visibility', async () => {
         try {
             if (mainWindow.isDestroyed()) {
                 return { success: false, error: 'Window has been destroyed' };
             }
 
-            if (mainWindow.isVisible()) {
+            if (cancelScreenshot() || mainWindow.isVisible()) {
+                freeTyping.release();
                 mainWindow.hide();
             } else {
                 mainWindow.showInactive();
@@ -442,6 +585,21 @@ function setupWindowIpcHandlers(mainWindow, sendToRenderer, geminiSessionRef) {
             console.error('Error toggling window visibility:', error);
             return { success: false, error: error.message };
         }
+    });
+
+    mainWindow.once('closed', () => {
+        freeTyping.attach(null);
+        liveViewActive = false;
+        shortcutRecording = false;
+        headerDrag = null;
+        globalShortcut.unregisterAll();
+        ipcMain.removeListener('shortcut-recording', onShortcutRecording);
+        ipcMain.removeHandler('shortcut-check');
+        ipcMain.removeListener('view-changed', onViewChanged);
+        ipcMain.removeListener('window-drag-start', onDragStart);
+        ipcMain.removeListener('window-drag-move', onDragMove);
+        ipcMain.removeListener('window-drag-end', onDragEnd);
+        ipcMain.removeListener('update-keybinds', onUpdateKeybinds);
     });
 }
 

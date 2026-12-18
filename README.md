@@ -32,7 +32,7 @@ A real-time AI assistant that provides contextual help during video calls, inter
 On Windows, after cloning:
 - **Double-click `Optimus.exe`** (or `Optimus.lnk` / `Optimus.bat`) directly from the folder.
 - Optimus will start immediately. If first-time runtime is missing, it sets up everything automatically without any manual steps.
-- Or download the standalone installer directly from [GitHub Releases](https://github.com/KattaHemaVarshini-28/Optimus/releases/tag/v0.8.0).
+- Or download the standalone installer directly from [GitHub Releases](https://github.com/KattaHemaVarshini-28/Optimus/releases/tag/v1.0.6).
 
 ## Setup (Manual)
 

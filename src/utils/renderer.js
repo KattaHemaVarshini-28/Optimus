@@ -20,7 +20,6 @@ const isLinux = process.platform === 'linux';
 const isMacOS = process.platform === 'darwin';
 
 // ============ STORAGE API ============
-// Wrapper for IPC-based storage access
 const storage = {
     // Config
     async getConfig() {
@@ -99,7 +98,9 @@ const storage = {
 
     // Clear all
     async clearAll() {
-        return ipcRenderer.invoke('storage:clear-all');
+        const result = await ipcRenderer.invoke('storage:clear-all');
+        if (!result.success) throw new Error(result.error || 'Could not clear local data.');
+        return result;
     },
 
     // Limits
@@ -123,7 +124,6 @@ loadPreferencesCache();
 function convertFloat32ToInt16(float32Array) {
     const int16Array = new Int16Array(float32Array.length);
     for (let i = 0; i < float32Array.length; i++) {
-        // Improved scaling to prevent clipping
         const s = Math.max(-1, Math.min(1, float32Array[i]));
         int16Array[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
     }
@@ -176,24 +176,64 @@ async function cancelLocalInitialization() {
     return ipcRenderer.invoke('cancel-local-initialization');
 }
 
-async function initializeCloud(profile = 'interview') {
-    const creds = await storage.getCredentials();
-    const token = creds.cloudToken;
-    if (!token || !token.trim()) {
-        cheatingDaddy.setStatus('error');
-        return false;
-    }
+let cloudCapture = false;
+let cloudMicStream = null;
+let cloudMicContext = null;
 
+async function initializeCloud(profile = 'interview', details = null) {
     const prefs = await storage.getPreferences();
-    const success = await ipcRenderer.invoke('initialize-cloud', token, profile, prefs.customPrompt || '');
-    if (success) {
-        cheatingDaddy.setStatus('Live');
-        return true;
-    } else {
-        cheatingDaddy.setStatus('error');
-        return false;
+    const result = await ipcRenderer.invoke('initialize-cloud', profile, prefs.audioMode || 'speaker_only', prefs.customPrompt || '', details);
+    if (!result.success) {
+        const error = new Error(result.error || 'Could not start Cloud.');
+        if (result.code) error.code = result.code;
+        throw error;
+    }
+    return true;
+}
+
+async function startCloudCapture() {
+    cloudCapture = true;
+    const prefs = await storage.getPreferences();
+    const mode = prefs.audioMode || 'speaker_only';
+    try {
+        if (mode !== 'mic_only') {
+            if (isMacOS) {
+                const result = await ipcRenderer.invoke('start-macos-audio');
+                if (!result.success) throw new Error(result.error);
+            } else {
+                mediaStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: { sampleRate: SAMPLE_RATE, channelCount: 1 } });
+                if (!mediaStream.getAudioTracks().length)
+                    throw new Error('System audio is unavailable. Select Microphone Only in Settings or enable system audio sharing.');
+                setupLinuxSystemAudioProcessing();
+            }
+        }
+        if (mode !== 'speaker_only') {
+            cloudMicStream = await navigator.mediaDevices.getUserMedia({
+                audio: { sampleRate: SAMPLE_RATE, channelCount: 1, echoCancellation: true },
+                video: false,
+            });
+            setupLinuxMicProcessing(cloudMicStream);
+        }
+        cheatingDaddy.setStatus('Listening...');
+    } catch (error) {
+        stopCapture();
+        await ipcRenderer.invoke('close-session');
+        throw error;
     }
 }
+
+ipcRenderer.on('cloud-session-ended', async (_event, payload) => {
+    const message = typeof payload === 'string' ? payload : payload?.message || 'Cloud session ended.';
+    const code = typeof payload === 'object' && payload ? payload.code || 'disconnected' : 'disconnected';
+    if (!cloudCapture) return;
+    stopCapture();
+    await ipcRenderer.invoke('close-session');
+    cheatingDaddy.setStatus(message);
+    const app = cheatingDaddy.element();
+    if (app) {
+        app.handleCloudSessionEnded?.({ message, code });
+    }
+});
 
 // Listen for status updates
 ipcRenderer.on('update-status', (event, status) => {
@@ -202,10 +242,8 @@ ipcRenderer.on('update-status', (event, status) => {
 });
 
 async function startCapture(screenshotIntervalSeconds = 5, imageQuality = 'medium') {
-    // Store the image quality for manual screenshots
     currentImageQuality = imageQuality;
 
-    // Refresh preferences cache
     await loadPreferencesCache();
     const audioMode = preferencesCache.audioMode || 'speaker_only';
 
@@ -216,10 +254,8 @@ async function startCapture(screenshotIntervalSeconds = 5, imageQuality = 'mediu
 
     try {
         if (isMacOS) {
-            // On macOS, use SystemAudioDump for system audio and getDisplayMedia for screen
             console.log('Starting macOS capture...');
 
-            // Only start macOS native system audio capture if we need speaker audio
             if (wantSystemAudio) {
                 const audioResult = await ipcRenderer.invoke('start-macos-audio');
                 if (!audioResult.success) {
@@ -230,14 +266,13 @@ async function startCapture(screenshotIntervalSeconds = 5, imageQuality = 'mediu
                 console.log('[AudioMode] macOS system audio skipped (mic_only mode)');
             }
 
-            // Get screen capture for screenshots (video only)
             mediaStream = await navigator.mediaDevices.getDisplayMedia({
                 video: {
                     frameRate: 1,
                     width: { ideal: 1920 },
                     height: { ideal: 1080 },
                 },
-                audio: false, // Don't use browser audio on macOS
+                audio: false,
             });
 
             console.log('macOS screen capture started');
@@ -262,10 +297,8 @@ async function startCapture(screenshotIntervalSeconds = 5, imageQuality = 'mediu
                 }
             }
         } else if (isLinux) {
-            // Linux - use display media for screen capture and optionally system audio
             if (wantSystemAudio) {
                 try {
-                    // Try to get system audio via getDisplayMedia
                     mediaStream = await navigator.mediaDevices.getDisplayMedia({
                         video: {
                             frameRate: 1,
@@ -275,20 +308,16 @@ async function startCapture(screenshotIntervalSeconds = 5, imageQuality = 'mediu
                         audio: {
                             sampleRate: SAMPLE_RATE,
                             channelCount: 1,
-                            echoCancellation: false, // Don't cancel system audio
+                            echoCancellation: false,
                             noiseSuppression: false,
                             autoGainControl: false,
                         },
                     });
 
                     console.log('[AudioMode] Linux system audio capture via getDisplayMedia succeeded');
-
-                    // Setup audio processing for Linux system audio
                     setupLinuxSystemAudioProcessing();
                 } catch (systemAudioError) {
                     console.warn('System audio via getDisplayMedia failed, trying screen-only capture:', systemAudioError);
-
-                    // Fallback to screen-only capture
                     mediaStream = await navigator.mediaDevices.getDisplayMedia({
                         video: {
                             frameRate: 1,
@@ -299,7 +328,6 @@ async function startCapture(screenshotIntervalSeconds = 5, imageQuality = 'mediu
                     });
                 }
             } else {
-                // mic_only: capture screen only, no system audio
                 console.log('[AudioMode] Linux system audio skipped (mic_only mode)');
                 mediaStream = await navigator.mediaDevices.getDisplayMedia({
                     video: {
@@ -311,7 +339,6 @@ async function startCapture(screenshotIntervalSeconds = 5, imageQuality = 'mediu
                 });
             }
 
-            // Get microphone input if requested
             if (wantMicAudio) {
                 let micStream = null;
                 try {
@@ -327,12 +354,9 @@ async function startCapture(screenshotIntervalSeconds = 5, imageQuality = 'mediu
                     });
 
                     console.log('[AudioMode] Linux microphone capture started');
-
-                    // Setup audio processing for microphone on Linux
                     setupLinuxMicProcessing(micStream);
                 } catch (micError) {
                     console.warn('Failed to get microphone access on Linux:', micError);
-                    // Continue without microphone if permission denied
                 }
             }
 
@@ -345,7 +369,6 @@ async function startCapture(screenshotIntervalSeconds = 5, imageQuality = 'mediu
         } else {
             // Windows - always request loopback audio from getDisplayMedia because
             // the setDisplayMediaRequestHandler unconditionally provides audio:'loopback'.
-            // Passing audio:false here would conflict with the handler and can break capture.
             mediaStream = await navigator.mediaDevices.getDisplayMedia({
                 video: {
                     frameRate: 1,
@@ -363,7 +386,6 @@ async function startCapture(screenshotIntervalSeconds = 5, imageQuality = 'mediu
 
             console.log('[AudioMode] Windows display media obtained (loopback audio track present)');
 
-            // Only process and send system audio to the AI when the user wants it
             if (wantSystemAudio) {
                 setupWindowsLoopbackProcessing();
                 console.log('[AudioMode] Windows loopback audio processing ACTIVE - sending speaker audio');
@@ -399,7 +421,6 @@ async function startCapture(screenshotIntervalSeconds = 5, imageQuality = 'mediu
             audioMode: audioMode,
         });
 
-        // Manual mode only - screenshots captured on demand via shortcut
         console.log('Manual mode enabled - screenshots will be captured on demand only');
     } catch (err) {
         console.error('Error starting capture:', err);
@@ -408,8 +429,8 @@ async function startCapture(screenshotIntervalSeconds = 5, imageQuality = 'mediu
 }
 
 function setupLinuxMicProcessing(micStream) {
-    // Setup microphone audio processing for Linux
     const micAudioContext = new AudioContext({ sampleRate: SAMPLE_RATE });
+    if (cloudCapture) cloudMicContext = micAudioContext;
     const micSource = micAudioContext.createMediaStreamSource(micStream);
     const micProcessor = micAudioContext.createScriptProcessor(BUFFER_SIZE, 1, 1);
 
@@ -420,7 +441,6 @@ function setupLinuxMicProcessing(micStream) {
         const inputData = e.inputBuffer.getChannelData(0);
         audioBuffer.push(...inputData);
 
-        // Process audio in chunks
         while (audioBuffer.length >= samplesPerChunk) {
             const chunk = audioBuffer.splice(0, samplesPerChunk);
             const pcmData16 = convertFloat32ToInt16(chunk);
@@ -436,12 +456,10 @@ function setupLinuxMicProcessing(micStream) {
     micSource.connect(micProcessor);
     micProcessor.connect(micAudioContext.destination);
 
-    // Store processor reference for cleanup
     micAudioProcessor = micProcessor;
 }
 
 function setupLinuxSystemAudioProcessing() {
-    // Setup system audio processing for Linux (from getDisplayMedia)
     audioContext = new AudioContext({ sampleRate: SAMPLE_RATE });
     const source = audioContext.createMediaStreamSource(mediaStream);
     audioProcessor = audioContext.createScriptProcessor(BUFFER_SIZE, 1, 1);
@@ -453,7 +471,6 @@ function setupLinuxSystemAudioProcessing() {
         const inputData = e.inputBuffer.getChannelData(0);
         audioBuffer.push(...inputData);
 
-        // Process audio in chunks
         while (audioBuffer.length >= samplesPerChunk) {
             const chunk = audioBuffer.splice(0, samplesPerChunk);
             const pcmData16 = convertFloat32ToInt16(chunk);
@@ -471,7 +488,6 @@ function setupLinuxSystemAudioProcessing() {
 }
 
 function setupWindowsLoopbackProcessing() {
-    // Setup audio processing for Windows loopback audio only
     audioContext = new AudioContext({ sampleRate: SAMPLE_RATE });
     const source = audioContext.createMediaStreamSource(mediaStream);
     audioProcessor = audioContext.createScriptProcessor(BUFFER_SIZE, 1, 1);
@@ -483,7 +499,6 @@ function setupWindowsLoopbackProcessing() {
         const inputData = e.inputBuffer.getChannelData(0);
         audioBuffer.push(...inputData);
 
-        // Process audio in chunks
         while (audioBuffer.length >= samplesPerChunk) {
             const chunk = audioBuffer.splice(0, samplesPerChunk);
             const pcmData16 = convertFloat32ToInt16(chunk);
@@ -504,7 +519,6 @@ async function captureScreenshot(imageQuality = 'medium', isManual = false) {
     console.log(`Capturing ${isManual ? 'manual' : 'automated'} screenshot...`);
     if (!mediaStream) return;
 
-    // Lazy init of video element
     if (!hiddenVideo) {
         hiddenVideo = document.createElement('video');
         hiddenVideo.srcObject = mediaStream;
@@ -517,20 +531,17 @@ async function captureScreenshot(imageQuality = 'medium', isManual = false) {
             hiddenVideo.onloadedmetadata = () => resolve();
         });
 
-        // Lazy init of canvas based on video dimensions
         offscreenCanvas = document.createElement('canvas');
         offscreenCanvas.width = hiddenVideo.videoWidth;
         offscreenCanvas.height = hiddenVideo.videoHeight;
         offscreenContext = offscreenCanvas.getContext('2d');
     }
 
-    // Check if video is ready
     if (hiddenVideo.readyState < 2) {
         console.warn('Video not ready yet, skipping screenshot');
         return;
     }
 
-    // Downscale to max 1280px wide for faster transfer and payload limits
     const MAX_WIDTH = 1280;
     const srcW = hiddenVideo.videoWidth;
     const srcH = hiddenVideo.videoHeight;
@@ -544,10 +555,8 @@ async function captureScreenshot(imageQuality = 'medium', isManual = false) {
     offscreenCanvas.height = destH;
     offscreenContext.drawImage(hiddenVideo, 0, 0, destW, destH);
 
-    // Check if image was drawn properly by sampling a pixel
     const imageData = offscreenContext.getImageData(0, 0, 1, 1);
     const isBlank = imageData.data.every((value, index) => {
-        // Check if all pixels are black (0,0,0) or transparent
         return index === 3 ? true : value === 0;
     });
 
@@ -567,7 +576,7 @@ async function captureScreenshot(imageQuality = 'medium', isManual = false) {
             qualityValue = 0.4;
             break;
         default:
-            qualityValue = 0.6; // Default to medium
+            qualityValue = 0.6;
     }
 
     offscreenCanvas.toBlob(
@@ -581,7 +590,6 @@ async function captureScreenshot(imageQuality = 'medium', isManual = false) {
             reader.onloadend = async () => {
                 const base64data = reader.result.split(',')[1];
 
-                // Validate base64 data
                 if (!base64data || base64data.length < 100) {
                     console.error('Invalid base64 data generated');
                     return;
@@ -610,7 +618,44 @@ If its a question about the website, give me the answer no bs, complete answer.
 If its a mcq question, give me the answer no bs, complete answer.`;
 
 async function captureManualScreenshot(imageQuality = null) {
+    if (cloudCapture) {
+        cheatingDaddy.setStatus('Capturing screen...');
+        const result = await ipcRenderer.invoke('cloud-analyze-screen');
+        cheatingDaddy.setStatus(result.success || result.cancelled ? 'Listening...' : result.error);
+        return;
+    }
+
     console.log('Manual screenshot triggered');
+
+    // Use the interactive area picker (or full screen when configured in Live Settings)
+    try {
+        cheatingDaddy.setStatus('Capturing screen...');
+        const picked = await ipcRenderer.invoke('capture-screen-area');
+        if (picked?.cancelled) {
+            cheatingDaddy.setStatus('Listening...');
+            return;
+        }
+        if (picked?.success && picked.data) {
+            cheatingDaddy.setStatus('Analyzing screenshot...');
+            const result = await ipcRenderer.invoke('send-image-content', {
+                data: picked.data,
+                prompt: MANUAL_SCREENSHOT_PROMPT,
+            });
+            if (result.success) {
+                console.log(`Image response completed from ${result.model}`);
+                cheatingDaddy.setStatus('Listening...');
+            } else {
+                console.error('Failed to get image response:', result.error);
+                cheatingDaddy.addNewResponse(`Error: ${result.error}`);
+                cheatingDaddy.setStatus('Error');
+            }
+            return;
+        }
+    } catch (pickerError) {
+        console.warn('Area picker capture fallback to mediaStream:', pickerError);
+    }
+
+    // Fallback to active mediaStream capture
     const quality = imageQuality || currentImageQuality;
 
     if (!mediaStream) {
@@ -618,7 +663,6 @@ async function captureManualScreenshot(imageQuality = null) {
         return;
     }
 
-    // Lazy init of video element
     if (!hiddenVideo) {
         hiddenVideo = document.createElement('video');
         hiddenVideo.srcObject = mediaStream;
@@ -631,20 +675,17 @@ async function captureManualScreenshot(imageQuality = null) {
             hiddenVideo.onloadedmetadata = () => resolve();
         });
 
-        // Lazy init of canvas based on video dimensions
         offscreenCanvas = document.createElement('canvas');
         offscreenCanvas.width = hiddenVideo.videoWidth;
         offscreenCanvas.height = hiddenVideo.videoHeight;
         offscreenContext = offscreenCanvas.getContext('2d');
     }
 
-    // Check if video is ready
     if (hiddenVideo.readyState < 2) {
         console.warn('Video not ready yet, skipping screenshot');
         return;
     }
 
-    // Downscale to max 1024px wide for fast network transfer and payload optimization
     const MAX_WIDTH = 1024;
     const srcW = hiddenVideo.videoWidth;
     const srcH = hiddenVideo.videoHeight;
@@ -673,49 +714,56 @@ async function captureManualScreenshot(imageQuality = null) {
             qualityValue = 0.55;
     }
 
-    offscreenCanvas.toBlob(
-        async blob => {
-            if (!blob) {
-                console.error('Failed to create blob from canvas');
-                return;
-            }
-
-            const reader = new FileReader();
-            reader.onloadend = async () => {
-                const base64data = reader.result.split(',')[1];
-
-                if (!base64data || base64data.length < 100) {
-                    console.error('Invalid base64 data generated');
+    await new Promise(resolve => {
+        offscreenCanvas.toBlob(
+            async blob => {
+                if (!blob) {
+                    console.error('Failed to create blob from canvas');
+                    resolve();
                     return;
                 }
 
-                console.log(`Sending image: ${destW}x${destH}, ~${Math.round(base64data.length / 1024)}KB`);
+                const reader = new FileReader();
+                reader.onloadend = async () => {
+                    try {
+                        const base64data = reader.result.split(',')[1];
+                        if (!base64data || base64data.length < 100) {
+                            console.error('Invalid base64 data generated');
+                            return;
+                        }
 
-                // Send image with prompt to HTTP API (response streams via IPC events)
-                const result = await ipcRenderer.invoke('send-image-content', {
-                    data: base64data,
-                    prompt: MANUAL_SCREENSHOT_PROMPT,
-                });
+                        console.log(`Sending image: ${destW}x${destH}, ~${Math.round(base64data.length / 1024)}KB`);
+                        const result = await ipcRenderer.invoke('send-image-content', {
+                            data: base64data,
+                            prompt: MANUAL_SCREENSHOT_PROMPT,
+                        });
 
-                if (result.success) {
-                    console.log(`Image response completed from ${result.model}`);
-                    // Response already displayed via streaming events (new-response/update-response)
-                } else {
-                    console.error('Failed to get image response:', result.error);
-                    cheatingDaddy.addNewResponse(`Error: ${result.error}`);
-                }
-            };
-            reader.readAsDataURL(blob);
-        },
-        'image/jpeg',
-        qualityValue
-    );
+                        if (result.success) {
+                            console.log(`Image response completed from ${result.model}`);
+                        } else {
+                            console.error('Failed to get image response:', result.error);
+                            cheatingDaddy.addNewResponse(`Error: ${result.error}`);
+                        }
+                    } finally {
+                        resolve();
+                    }
+                };
+                reader.readAsDataURL(blob);
+            },
+            'image/jpeg',
+            qualityValue
+        );
+    });
 }
 
-// Expose functions to global scope for external access
 window.captureManualScreenshot = captureManualScreenshot;
 
 function stopCapture() {
+    cloudCapture = false;
+    cloudMicStream?.getTracks().forEach(track => track.stop());
+    cloudMicStream = null;
+    cloudMicContext?.close();
+    cloudMicContext = null;
     if (screenshotInterval) {
         clearInterval(screenshotInterval);
         screenshotInterval = null;
@@ -726,7 +774,6 @@ function stopCapture() {
         audioProcessor = null;
     }
 
-    // Clean up microphone audio processor (Linux only)
     if (micAudioProcessor) {
         micAudioProcessor.disconnect();
         micAudioProcessor = null;
@@ -742,14 +789,12 @@ function stopCapture() {
         mediaStream = null;
     }
 
-    // Stop macOS audio capture if running
     if (isMacOS) {
         ipcRenderer.invoke('stop-macos-audio').catch(err => {
             console.error('Error stopping macOS audio:', err);
         });
     }
 
-    // Clean up hidden elements
     if (hiddenVideo) {
         hiddenVideo.pause();
         hiddenVideo.srcObject = null;
@@ -759,7 +804,6 @@ function stopCapture() {
     offscreenContext = null;
 }
 
-// Send text message to Gemini
 async function sendTextMessage(text) {
     if (!text || text.trim().length === 0) {
         console.warn('Cannot send empty text message');
@@ -780,7 +824,6 @@ async function sendTextMessage(text) {
     }
 }
 
-// Listen for conversation data from main process and save to storage
 ipcRenderer.on('save-conversation-turn', async (event, data) => {
     try {
         await storage.saveSession(data.sessionId, { conversationHistory: data.fullHistory });
@@ -790,7 +833,6 @@ ipcRenderer.on('save-conversation-turn', async (event, data) => {
     }
 });
 
-// Listen for session context (profile info) when session starts
 ipcRenderer.on('save-session-context', async (event, data) => {
     try {
         await storage.saveSession(data.sessionId, {
@@ -803,7 +845,6 @@ ipcRenderer.on('save-session-context', async (event, data) => {
     }
 });
 
-// Listen for screen analysis responses (from ctrl+enter)
 ipcRenderer.on('save-screen-analysis', async (event, data) => {
     try {
         await storage.saveSession(data.sessionId, {
@@ -817,13 +858,13 @@ ipcRenderer.on('save-screen-analysis', async (event, data) => {
     }
 });
 
-// Listen for emergency erase command from main process
+ipcRenderer.on('stop-capture-for-reset', () => stopCapture());
+
 ipcRenderer.on('clear-sensitive-data', async () => {
     console.log('Clearing all data...');
     await storage.clearAll();
 });
 
-// Handle shortcuts based on current view
 function handleShortcut(shortcutKey) {
     const currentView = cheatingDaddy.getCurrentView();
 
@@ -831,341 +872,123 @@ function handleShortcut(shortcutKey) {
         if (currentView === 'main') {
             cheatingDaddy.element().handleStart();
         } else {
-            captureManualScreenshot();
+            cheatingDaddy.element().shadowRoot.querySelector('assistant-view')?.handleScreenAnswer();
         }
     }
 }
 
-// Create reference to the main app element
 const cheatingDaddyApp = document.querySelector('cheating-daddy-app');
 
-// ============ THEME SYSTEM ============
-const theme = {
-    themes: {
-        dark: {
-            background: '#101010',
-            text: '#e0e0e0',
-            textSecondary: '#a0a0a0',
-            textMuted: '#6b6b6b',
-            border: '#2a2a2a',
-            accent: '#ffffff',
-            btnPrimaryBg: '#ffffff',
-            btnPrimaryText: '#000000',
-            btnPrimaryHover: '#e0e0e0',
-            tooltipBg: '#1a1a1a',
-            tooltipText: '#ffffff',
-            keyBg: 'rgba(255,255,255,0.1)',
-        },
-        light: {
-            background: '#ffffff',
-            text: '#1a1a1a',
-            textSecondary: '#555555',
-            textMuted: '#888888',
-            border: '#e0e0e0',
-            accent: '#000000',
-            btnPrimaryBg: '#1a1a1a',
-            btnPrimaryText: '#ffffff',
-            btnPrimaryHover: '#333333',
-            tooltipBg: '#1a1a1a',
-            tooltipText: '#ffffff',
-            keyBg: 'rgba(0,0,0,0.1)',
-        },
-        midnight: {
-            background: '#0d1117',
-            text: '#c9d1d9',
-            textSecondary: '#8b949e',
-            textMuted: '#6e7681',
-            border: '#30363d',
-            accent: '#58a6ff',
-            btnPrimaryBg: '#58a6ff',
-            btnPrimaryText: '#0d1117',
-            btnPrimaryHover: '#79b8ff',
-            tooltipBg: '#161b22',
-            tooltipText: '#c9d1d9',
-            keyBg: 'rgba(88,166,255,0.15)',
-        },
-        sepia: {
-            background: '#f4ecd8',
-            text: '#5c4b37',
-            textSecondary: '#7a6a56',
-            textMuted: '#998875',
-            border: '#d4c8b0',
-            accent: '#8b4513',
-            btnPrimaryBg: '#5c4b37',
-            btnPrimaryText: '#f4ecd8',
-            btnPrimaryHover: '#7a6a56',
-            tooltipBg: '#5c4b37',
-            tooltipText: '#f4ecd8',
-            keyBg: 'rgba(92,75,55,0.15)',
-        },
-        catppuccin: {
-            background: '#1e1e2e',
-            text: '#cdd6f4',
-            textSecondary: '#a6adc8',
-            textMuted: '#585b70',
-            border: '#313244',
-            accent: '#cba6f7',
-            btnPrimaryBg: '#cba6f7',
-            btnPrimaryText: '#1e1e2e',
-            btnPrimaryHover: '#b4befe',
-            tooltipBg: '#313244',
-            tooltipText: '#cdd6f4',
-            keyBg: 'rgba(203,166,247,0.12)',
-        },
-        gruvbox: {
-            background: '#1d2021',
-            text: '#ebdbb2',
-            textSecondary: '#a89984',
-            textMuted: '#665c54',
-            border: '#3c3836',
-            accent: '#fe8019',
-            btnPrimaryBg: '#fe8019',
-            btnPrimaryText: '#1d2021',
-            btnPrimaryHover: '#fabd2f',
-            tooltipBg: '#3c3836',
-            tooltipText: '#ebdbb2',
-            keyBg: 'rgba(254,128,25,0.12)',
-        },
-        rosepine: {
-            background: '#191724',
-            text: '#e0def4',
-            textSecondary: '#908caa',
-            textMuted: '#6e6a86',
-            border: '#26233a',
-            accent: '#ebbcba',
-            btnPrimaryBg: '#ebbcba',
-            btnPrimaryText: '#191724',
-            btnPrimaryHover: '#f6c177',
-            tooltipBg: '#26233a',
-            tooltipText: '#e0def4',
-            keyBg: 'rgba(235,188,186,0.12)',
-        },
-        solarized: {
-            background: '#002b36',
-            text: '#93a1a1',
-            textSecondary: '#839496',
-            textMuted: '#586e75',
-            border: '#073642',
-            accent: '#2aa198',
-            btnPrimaryBg: '#2aa198',
-            btnPrimaryText: '#002b36',
-            btnPrimaryHover: '#268bd2',
-            tooltipBg: '#073642',
-            tooltipText: '#93a1a1',
-            keyBg: 'rgba(42,161,152,0.12)',
-        },
-        tokyonight: {
-            background: '#1a1b26',
-            text: '#c0caf5',
-            textSecondary: '#9aa5ce',
-            textMuted: '#565f89',
-            border: '#292e42',
-            accent: '#7aa2f7',
-            btnPrimaryBg: '#7aa2f7',
-            btnPrimaryText: '#1a1b26',
-            btnPrimaryHover: '#bb9af7',
-            tooltipBg: '#292e42',
-            tooltipText: '#c0caf5',
-            keyBg: 'rgba(122,162,247,0.12)',
-        },
+const appearance = {
+    theme: 'dark',
+    transparency: 0.95,
+    applyTheme(theme) {
+        this.theme = theme === 'light' ? 'light' : 'dark';
+        document.documentElement.dataset.theme = this.theme;
+        this.applyTransparency(this.transparency);
     },
-
-    current: 'dark',
-
-    get(name) {
-        return this.themes[name] || this.themes.dark;
+    applyTransparency(value = 0.95) {
+        const alpha = Number.isFinite(Number(value)) ? Math.max(0, Math.min(1, Number(value))) : 0.95;
+        this.transparency = alpha;
+        const rgb = this.theme === 'dark' ? '11, 11, 12' : '255, 255, 255';
+        document.documentElement.style.setProperty('--bg-app', `rgba(${rgb}, ${alpha})`);
     },
-
-    getAll() {
-        const names = {
-            dark: 'Dark',
-            light: 'Light',
-            midnight: 'Midnight Blue',
-            sepia: 'Sepia',
-            catppuccin: 'Catppuccin Mocha',
-            gruvbox: 'Gruvbox Dark',
-            rosepine: 'Ros\u00e9 Pine',
-            solarized: 'Solarized Dark',
-            tokyonight: 'Tokyo Night',
-        };
-        return Object.keys(this.themes).map(key => ({
-            value: key,
-            name: names[key] || key,
-            colors: this.themes[key],
-        }));
-    },
-
-    hexToRgb(hex) {
-        const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
-        return result
-            ? {
-                  r: parseInt(result[1], 16),
-                  g: parseInt(result[2], 16),
-                  b: parseInt(result[3], 16),
-              }
-            : { r: 30, g: 30, b: 30 };
-    },
-
-    lightenColor(rgb, amount) {
-        return {
-            r: Math.min(255, rgb.r + amount),
-            g: Math.min(255, rgb.g + amount),
-            b: Math.min(255, rgb.b + amount),
-        };
-    },
-
-    darkenColor(rgb, amount) {
-        return {
-            r: Math.max(0, rgb.r - amount),
-            g: Math.max(0, rgb.g - amount),
-            b: Math.max(0, rgb.b - amount),
-        };
-    },
-
-    applyBackgrounds(backgroundColor, alpha = 0.8) {
-        const root = document.documentElement;
-        const baseRgb = this.hexToRgb(backgroundColor);
-
-        // For light themes, darken; for dark themes, lighten
-        const isLight = (baseRgb.r + baseRgb.g + baseRgb.b) / 3 > 128;
-        const adjust = isLight ? this.darkenColor.bind(this) : this.lightenColor.bind(this);
-
-        const secondary = adjust(baseRgb, 10);
-        const tertiary = adjust(baseRgb, 22);
-        const hover = adjust(baseRgb, 28);
-
-        const bgBase = `rgba(${baseRgb.r}, ${baseRgb.g}, ${baseRgb.b}, ${alpha})`;
-        const bgSurface = `rgba(${secondary.r}, ${secondary.g}, ${secondary.b}, ${alpha})`;
-        const bgElevated = `rgba(${tertiary.r}, ${tertiary.g}, ${tertiary.b}, ${alpha})`;
-        const bgHover = `rgba(${hover.r}, ${hover.g}, ${hover.b}, ${alpha})`;
-
-        // New design tokens (used by components)
-        root.style.setProperty('--bg-app', bgBase);
-        root.style.setProperty('--bg-surface', bgSurface);
-        root.style.setProperty('--bg-elevated', bgElevated);
-        root.style.setProperty('--bg-hover', bgHover);
-
-        // Legacy aliases
-        root.style.setProperty('--header-background', bgBase);
-        root.style.setProperty('--main-content-background', bgBase);
-        root.style.setProperty('--bg-primary', bgBase);
-        root.style.setProperty('--bg-secondary', bgSurface);
-        root.style.setProperty('--bg-tertiary', bgElevated);
-        root.style.setProperty('--input-background', bgElevated);
-        root.style.setProperty('--input-focus-background', bgElevated);
-        root.style.setProperty('--hover-background', bgHover);
-        root.style.setProperty('--scrollbar-background', bgBase);
-    },
-
-    apply(themeName, alpha = 0.8) {
-        const colors = this.get(themeName);
-        this.current = themeName;
-        const root = document.documentElement;
-
-        // New design tokens (used by components)
-        root.style.setProperty('--text-primary', colors.text);
-        root.style.setProperty('--text-secondary', colors.textSecondary);
-        root.style.setProperty('--text-muted', colors.textMuted);
-        root.style.setProperty('--border', colors.border);
-        root.style.setProperty('--border-strong', colors.accent);
-        root.style.setProperty('--accent', colors.btnPrimaryBg);
-        root.style.setProperty('--accent-hover', colors.btnPrimaryHover);
-
-        // Legacy aliases
-        root.style.setProperty('--text-color', colors.text);
-        root.style.setProperty('--border-color', colors.border);
-        root.style.setProperty('--border-default', colors.accent);
-        root.style.setProperty('--placeholder-color', colors.textMuted);
-        root.style.setProperty('--scrollbar-thumb', colors.border);
-        root.style.setProperty('--scrollbar-thumb-hover', colors.textMuted);
-        root.style.setProperty('--key-background', colors.keyBg);
-        // Primary button
-        root.style.setProperty('--btn-primary-bg', colors.btnPrimaryBg);
-        root.style.setProperty('--btn-primary-text', colors.btnPrimaryText);
-        root.style.setProperty('--btn-primary-hover', colors.btnPrimaryHover);
-        // Start button (same as primary)
-        root.style.setProperty('--start-button-background', colors.btnPrimaryBg);
-        root.style.setProperty('--start-button-color', colors.btnPrimaryText);
-        root.style.setProperty('--start-button-hover-background', colors.btnPrimaryHover);
-        // Tooltip
-        root.style.setProperty('--tooltip-bg', colors.tooltipBg);
-        root.style.setProperty('--tooltip-text', colors.tooltipText);
-        // Error color (stays constant)
-        root.style.setProperty('--error-color', '#f14c4c');
-        root.style.setProperty('--success-color', '#4caf50');
-
-        // Also apply background colors from theme
-        this.applyBackgrounds(colors.background, alpha);
-    },
-
     async load() {
         try {
             const prefs = await storage.getPreferences();
-            const themeName = prefs.theme || 'dark';
-            const alpha = prefs.backgroundTransparency ?? 0.8;
-            this.apply(themeName, alpha);
-            return themeName;
-        } catch (err) {
-            this.apply('dark');
-            return 'dark';
+            this.applyTheme(prefs.theme);
+            this.applyTransparency(prefs.backgroundTransparency ?? 0.95);
+            const fontSize = Number(prefs.fontSize);
+            document.documentElement.style.setProperty('--response-font-size', `${Number.isFinite(fontSize) ? fontSize : 20}px`);
+        } catch {
+            this.applyTheme('dark');
+            this.applyTransparency(0.95);
         }
-    },
-
-    async save(themeName) {
-        await storage.updatePreference('theme', themeName);
-        this.apply(themeName);
     },
 };
 
-// Consolidated cheatingDaddy object - all functions in one place
-const cheatingDaddy = {
-    // App version
-    getVersion: async () => ipcRenderer.invoke('get-app-version'),
+ipcRenderer.on('live-appearance-changed', (_event, { key, value }) => {
+    if (key === 'theme') appearance.applyTheme(value);
+    if (key === 'backgroundTransparency') appearance.applyTransparency(value);
+    if (key === 'fontSize') document.documentElement.style.setProperty('--response-font-size', `${value}px`);
+});
 
-    // Element access
+let cachedDashboardUrl = 'https://cheatingdaddy.com/dashboard';
+async function authRequest(channel, ...args) {
+    const result = await ipcRenderer.invoke(channel, ...args);
+    if (!result.success) {
+        const error = new Error(result.error || 'Login could not be completed.');
+        if (result.code) error.code = result.code;
+        throw error;
+    }
+    if (result.data?.dashboardUrl) {
+        cachedDashboardUrl = result.data.dashboardUrl;
+        cheatingDaddy.dashboardUrl = cachedDashboardUrl;
+    }
+    return result.data;
+}
+const auth = {
+    status: () => authRequest('auth:status'),
+    sendCode: email => authRequest('auth:send-code', email),
+    verifyCode: (email, code) => authRequest('auth:verify-code', email, code),
+    logout: () => authRequest('auth:logout'),
+};
+
+const reports = {
+    get: sessionId => authRequest('cloud-report:get', sessionId),
+    generate: (sessionId, force = false) => authRequest('cloud-report:generate', sessionId, force),
+};
+
+const documents = {
+    parse: async file => {
+        const data = new Uint8Array(await file.arrayBuffer());
+        const result = await ipcRenderer.invoke('documents:parse', { name: file.name, data });
+        if (!result?.success) throw new Error(result?.error || 'This file could not be read.');
+        return result.data;
+    },
+};
+
+const promo = {
+    get: () => ipcRenderer.invoke('promo:get').catch(() => null),
+    open: id => ipcRenderer.invoke('promo:open', id).catch(() => false),
+    viewed: id => ipcRenderer.send('promo:viewed', id),
+};
+
+const cheatingDaddy = {
+    auth,
+    reports,
+    promo,
+    documents,
+    dashboardUrl: cachedDashboardUrl,
+    getVersion: async () => ipcRenderer.invoke('get-app-version'),
     element: () => cheatingDaddyApp,
     e: () => cheatingDaddyApp,
-
-    // App state functions - access properties directly from the app element
     getCurrentView: () => cheatingDaddyApp.currentView,
     getLayoutMode: () => cheatingDaddyApp.layoutMode,
-
-    // Status and response functions
     setStatus: text => cheatingDaddyApp.setStatus(text),
     addNewResponse: response => cheatingDaddyApp.addNewResponse(response),
     updateCurrentResponse: response => cheatingDaddyApp.updateCurrentResponse(response),
-
-    // Core functionality
     initializeGemini,
     initializeCloud,
+    startCloudCapture,
     initializeLocal,
     cancelLocalInitialization,
     startCapture,
     stopCapture,
     sendTextMessage,
     handleShortcut,
-
-    // Storage API
     storage,
-
-    // Theme API
-    theme,
-
-    // Refresh preferences cache (call after updating preferences)
+    appearance,
     refreshPreferencesCache: loadPreferencesCache,
-
-    // Platform detection
     isLinux: isLinux,
     isMacOS: isMacOS,
 };
 
-// Make it globally available
 window.optimus = cheatingDaddy;
 window.cheatingDaddy = cheatingDaddy;
 
-// Load theme after DOM is ready
 if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', () => theme.load());
+    document.addEventListener('DOMContentLoaded', () => appearance.load());
 } else {
-    theme.load();
+    appearance.load();
 }

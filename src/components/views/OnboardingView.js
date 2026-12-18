@@ -1,353 +1,653 @@
+import confetti from '../../../node_modules/canvas-confetti/dist/confetti.module.mjs';
+import { brandStyles } from '../brandStyles.js';
 import { html, css, LitElement } from '../../assets/lit-core-2.7.4.min.js';
 
 export class OnboardingView extends LitElement {
-    static styles = css`
-        * {
-            font-family: var(--font);
-            cursor: default;
-            user-select: none;
-            margin: 0;
-            padding: 0;
-            box-sizing: border-box;
-        }
-
-        :host {
-            display: block;
-            height: 100%;
-            width: 100%;
-            position: fixed;
-            top: 0;
-            left: 0;
-            overflow: hidden;
-        }
-
-        .onboarding {
-            width: 100%;
-            height: 100%;
-            position: relative;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            border-radius: 12px;
-            border: 1px solid rgba(0, 0, 0, 0.08);
-            overflow: hidden;
-            background: #f0f0f0;
-        }
-
-        canvas.aurora {
-            position: absolute;
-            top: 0;
-            left: 0;
-            width: 100%;
-            height: 100%;
-            z-index: 0;
-        }
-
-        canvas.dither {
-            position: absolute;
-            top: 0;
-            left: 0;
-            width: 100%;
-            height: 100%;
-            z-index: 1;
-            opacity: 0.12;
-            mix-blend-mode: overlay;
-            pointer-events: none;
-            image-rendering: pixelated;
-        }
-
-        .slide {
-            position: relative;
-            z-index: 2;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            text-align: center;
-            max-width: 400px;
-            padding: var(--space-xl);
-            gap: var(--space-md);
-        }
-
-        .slide-title {
-            font-size: 28px;
-            font-weight: 600;
-            color: #111111;
-            line-height: 1.2;
-        }
-
-        .slide-text {
-            font-size: 13px;
-            line-height: 1.5;
-            color: #666666;
-        }
-
-        .context-input {
-            width: 100%;
-            min-height: 120px;
-            padding: 12px;
-            border: 1px solid rgba(0, 0, 0, 0.12);
-            border-radius: 8px;
-            background: rgba(255, 255, 255, 0.7);
-            backdrop-filter: blur(8px);
-            color: #111111;
-            font-size: 13px;
-            font-family: var(--font);
-            line-height: 1.5;
-            resize: vertical;
-            text-align: left;
-        }
-
-        .context-input::placeholder {
-            color: #999999;
-        }
-
-        .context-input:focus {
-            outline: none;
-            border-color: rgba(0, 0, 0, 0.3);
-        }
-
-        .actions {
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            gap: 8px;
-            margin-top: 8px;
-        }
-
-        .btn-primary {
-            background: #111111;
-            border: none;
-            color: #ffffff;
-            padding: 10px 32px;
-            border-radius: 8px;
-            font-size: 13px;
-            font-weight: 500;
-            cursor: pointer;
-            transition: opacity 0.15s;
-        }
-
-        .btn-primary:hover {
-            opacity: 0.85;
-        }
-
-        .btn-back {
-            background: none;
-            border: none;
-            color: #888888;
-            font-size: 11px;
-            cursor: pointer;
-            padding: 4px 8px;
-        }
-
-        .btn-back:hover {
-            color: #555555;
-        }
-    `;
-
     static properties = {
-        currentSlide: { type: Number },
-        contextText: { type: String },
         onComplete: { type: Function },
+        onClose: { type: Function },
+        step: { state: true },
+        loading: { state: true },
+        checking: { state: true },
+        busy: { state: true },
+        error: { state: true },
+        email: { state: true },
+        code: { state: true },
+        codeSent: { state: true },
+        user: { state: true },
+        permissions: { state: true },
+        audioReady: { state: true },
+        screenRequested: { state: true },
+        cooldown: { state: true },
     };
-
+    static styles = [
+        brandStyles,
+        css`
+            :host {
+                display: flex;
+                flex-direction: column;
+                height: 100%;
+                background: var(--neutral-ffffff, #ffffff);
+                color: var(--neutral-171717, #171717);
+                font:
+                    14px/1.6 Geist,
+                    Arial,
+                    sans-serif;
+            }
+            * {
+                box-sizing: border-box;
+            }
+            header {
+                position: relative;
+                flex-shrink: 0;
+                -webkit-app-region: drag;
+                display: flex;
+                justify-content: center;
+                padding: 24px 72px 0;
+            }
+            header button.onboarding-close {
+                position: absolute;
+                top: 8px;
+                right: 16px;
+                -webkit-app-region: no-drag;
+                width: 32px;
+                height: 32px;
+                padding: 0;
+                border: 0;
+                border-radius: 0;
+                background: none;
+                box-shadow: none;
+                text-shadow: none;
+                color: var(--neutral-666666, #666666);
+                transition: none;
+            }
+            header button.onboarding-close:hover:not(:disabled),
+            header button.onboarding-close:active:not(:disabled) {
+                filter: none;
+            }
+            .onboarding-close svg {
+                width: 18px;
+                height: 18px;
+            }
+            main {
+                flex: 1;
+                min-height: 0;
+                overflow: auto;
+                display: flex;
+                padding: 24px;
+                align-items: safe center;
+                justify-content: center;
+            }
+            .panel {
+                width: 100%;
+                max-width: 560px;
+                padding-bottom: 24px;
+            }
+            h1 {
+                font:
+                    400 40px/1.12 'Geist Pixel',
+                    Geist,
+                    sans-serif;
+                letter-spacing: -0.04em;
+                margin: 24px 0 14px;
+            }
+            p {
+                color: var(--neutral-666666, #666666);
+                margin: 0 0 24px;
+            }
+            .onboarding-heading {
+                width: 100%;
+                max-width: 360px;
+                text-align: center;
+            }
+            .wordmark {
+                font: 28px Bangers;
+                color: var(--neutral-171717, #171717);
+                margin-bottom: 0;
+            }
+            progress {
+                appearance: none;
+                width: 100%;
+                height: 10px;
+                border: 1px solid var(--neutral-d2d0dc, #d2d0dc);
+                border-radius: 99px;
+                overflow: hidden;
+                background: var(--neutral-ecebf1, #ecebf1);
+                margin-top: 12px;
+            }
+            progress::-webkit-progress-bar {
+                background: linear-gradient(var(--neutral-dfdee7, #dfdee7), var(--neutral-f1f0f5, #f1f0f5));
+                box-shadow: inset 0 1px 3px #1717170c;
+            }
+            progress::-webkit-progress-value {
+                background: linear-gradient(90deg, #0d32ad, #3569f7);
+                border-radius: 99px;
+            }
+            :host-context([data-theme='dark']) progress::-webkit-progress-value {
+                background: linear-gradient(90deg, #c4dc00, #e4ff00);
+            }
+            button,
+            input {
+                font: inherit;
+            }
+            button {
+                cursor: pointer;
+            }
+            .button {
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                border-radius: 999px;
+                padding: 11px 18px;
+                font-size: 13px;
+                font-weight: 600;
+                --top: var(--neutral-ffffff, #ffffff);
+                --mid: var(--neutral-f4f4f4, #f4f4f4);
+                --bottom: var(--neutral-dedede, #dedede);
+                background: linear-gradient(180deg, var(--top) 0%, var(--mid) 48%, var(--bottom) 51%, var(--mid) 100%);
+                border: 1px solid var(--neutral-c6c6c6, #c6c6c6);
+                box-shadow:
+                    inset 0 1px 0 #ffffffc9,
+                    inset 0 -1px 1px #00000012,
+                    0 2px 2px #00000012,
+                    0 5px 10px -5px #00000030;
+                text-shadow: 0 1px 0 #ffffffb3;
+            }
+            button.button.primary {
+                color: #ffffff;
+                border: 1px solid #0c2c99;
+                font-weight: 700;
+                text-shadow: 0 -1px 1px rgba(6, 21, 88, 0.45);
+                background: linear-gradient(180deg, #3569f7 0%, #1648e5 54%, #0d32ad 100%);
+                box-shadow:
+                    inset 0 1px 0 rgba(255, 255, 255, 0.42),
+                    0 6px 20px -4px rgba(22, 72, 229, 0.52);
+            }
+            :host-context([data-theme='dark']) button.button.primary {
+                color: #03050a;
+                border: 0;
+                text-shadow: none;
+                background: linear-gradient(180deg, #f7ff5c 0%, #e4ff00 54%, #c4dc00 100%);
+                box-shadow:
+                    inset 0 1px 0 rgba(255, 255, 255, 0.7),
+                    0 0 24px -6px rgba(228, 255, 0, 0.65);
+            }
+            .button:hover {
+                filter: brightness(1.035);
+            }
+            button.text {
+                border: 0;
+                background: none;
+                box-shadow: none;
+                text-shadow: none;
+                padding: 6px 0;
+                color: var(--neutral-666666, #666666);
+                font-size: 12px;
+            }
+            .text:hover {
+                color: var(--accent);
+            }
+            input {
+                display: block;
+                width: 100%;
+                margin: 8px 0 18px;
+                border: 1px solid var(--neutral-cacad3, #cacad3);
+                border-radius: 9px;
+                padding: 12px;
+                font-size: 14px;
+                background: linear-gradient(var(--neutral-ededf1, #ededf1), var(--neutral-fafafb, #fafafb) 45%);
+                box-shadow:
+                    inset 0 2px 4px #1717170e,
+                    0 1px #fff;
+                color: var(--neutral-171717, #171717);
+            }
+            label {
+                font-size: 13px;
+            }
+            .actions {
+                display: flex;
+                align-items: center;
+                gap: 18px;
+                margin-top: 24px;
+                flex-wrap: wrap;
+            }
+            .actions > .button {
+                margin-left: auto;
+            }
+            .features {
+                list-style: none;
+                padding: 0;
+                margin: 24px 0;
+                display: grid;
+                gap: 16px;
+            }
+            .features li {
+                display: flex;
+                align-items: center;
+                gap: 12px;
+            }
+            .features img {
+                width: 24px;
+                height: 24px;
+                flex-shrink: 0;
+            }
+            .row {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 16px;
+                padding: 18px 0;
+                border-bottom: 1px solid var(--neutral-e8e8e8, #e8e8e8);
+            }
+            .row small {
+                display: block;
+                color: var(--neutral-666666, #666666);
+                font-size: 12px;
+            }
+            .row .button {
+                flex-shrink: 0;
+            }
+            .notice {
+                font-size: 12px;
+                margin: 20px 0;
+            }
+            .error {
+                color: #b42318;
+                font-size: 13px;
+                margin-top: 16px;
+            }
+            .ready {
+                display: inline-flex;
+                color: #16a34a;
+            }
+            .ready svg {
+                width: 36px;
+                height: 36px;
+            }
+            canvas {
+                position: fixed;
+                inset: 0;
+                width: 100%;
+                height: 100%;
+                pointer-events: none;
+            }
+            button:disabled {
+                opacity: 0.5;
+            }
+            button:focus-visible,
+            input:focus-visible {
+                outline: 2px solid var(--accent);
+                outline-offset: 3px;
+            }
+        `,
+    ];
     constructor() {
         super();
-        this.currentSlide = 0;
-        this.contextText = '';
+        this.step = 0;
+        this.loading = true;
+        this.busy = false;
+        this.error = '';
+        this.email = '';
+        this.code = '';
+        this.codeSent = false;
+        this.user = null;
+        this.permissions = {};
+        this.checking = false;
+        this.audioReady = false;
+        this.screenRequested = false;
+        this.cooldown = 0;
         this.onComplete = () => {};
-        this._animId = null;
-        this._time = 0;
+        this.onClose = () => {};
+        this.focusCheck = () => {
+            if (this.step === 1) this.checkPermissions();
+        };
     }
-
-    firstUpdated() {
-        this._startAurora();
-        this._drawDither();
+    invoke(name) {
+        return window.require('electron').ipcRenderer.invoke('onboarding:' + name);
     }
-
+    async connectedCallback() {
+        super.connectedCallback();
+        window.addEventListener('focus', this.focusCheck);
+        this.timer = setInterval(() => {
+            if (this.cooldown > 0) this.cooldown--;
+            if (this.step === 1 && !document.hidden && !this.busy) this.checkPermissions();
+        }, 2500);
+        try {
+            const config = await cheatingDaddy.storage.getConfig();
+            this.step = [0, 1, 2].includes(config.onboardingState?.step) ? config.onboardingState.step : 0;
+            this.screenRequested = !!config.onboardingState?.screenRequested;
+            try {
+                this.user = (await cheatingDaddy.auth.status()).user || null;
+            } catch {
+                this.error = 'Cloud login is unavailable. You can retry or skip login.';
+            }
+            // Verify permissions again after any restart; never trust a stored green check.
+            if (this.step === 2) this.step = 1;
+            if (this.user && this.step === 0) this.step = 1;
+            await this.checkPermissions();
+        } catch {
+            this.error = 'Could not restore setup. Please try again.';
+        } finally {
+            this.loading = false;
+        }
+        if (this.step === 1 && this.accessReady) await this.next(2);
+    }
     disconnectedCallback() {
         super.disconnectedCallback();
-        if (this._animId) cancelAnimationFrame(this._animId);
+        clearInterval(this.timer);
+        this.stopConfetti();
+        window.removeEventListener('focus', this.focusCheck);
     }
-
-    _drawDither() {
-        const canvas = this.shadowRoot.querySelector('canvas.dither');
-        if (!canvas) return;
-        const blockSize = 5;
-        const cols = Math.ceil(canvas.offsetWidth / blockSize);
-        const rows = Math.ceil(canvas.offsetHeight / blockSize);
-        canvas.width = cols;
-        canvas.height = rows;
-        const ctx = canvas.getContext('2d');
-        const img = ctx.createImageData(cols, rows);
-        for (let i = 0; i < img.data.length; i += 4) {
-            const v = Math.random() > 0.5 ? 255 : 0;
-            img.data[i] = v;
-            img.data[i + 1] = v;
-            img.data[i + 2] = v;
-            img.data[i + 3] = 255;
-        }
-        ctx.putImageData(img, 0, 0);
+    async save(step = this.step) {
+        await cheatingDaddy.storage.updateConfig('onboardingState', { version: 1, step, screenRequested: this.screenRequested });
     }
-
-    _startAurora() {
-        const canvas = this.shadowRoot.querySelector('canvas.aurora');
-        if (!canvas) return;
-        const ctx = canvas.getContext('2d');
-
-        const scale = 0.35;
-        const resize = () => {
-            canvas.width = Math.floor(canvas.offsetWidth * scale);
-            canvas.height = Math.floor(canvas.offsetHeight * scale);
-        };
-        resize();
-
-        const blobs = [
-            { parts: [
-                { ox: 0, oy: 0, r: 1.0 },
-                { ox: 0.22, oy: 0.1, r: 0.85 },
-                { ox: 0.11, oy: 0.05, r: 0.5 },
-            ], color: [180, 200, 230], x: 0.15, y: 0.2, vx: 0.35, vy: 0.25, phase: 0 },
-
-            { parts: [
-                { ox: 0, oy: 0, r: 0.95 },
-                { ox: 0.18, oy: -0.08, r: 0.75 },
-                { ox: 0.09, oy: -0.04, r: 0.4 },
-            ], color: [190, 180, 220], x: 0.75, y: 0.2, vx: -0.3, vy: 0.35, phase: 1.2 },
-
-            { parts: [
-                { ox: 0, oy: 0, r: 0.9 },
-                { ox: 0.24, oy: 0.12, r: 0.9 },
-                { ox: 0.12, oy: 0.06, r: 0.35 },
-            ], color: [210, 195, 215], x: 0.5, y: 0.65, vx: 0.25, vy: -0.3, phase: 2.4 },
-
-            { parts: [
-                { ox: 0, oy: 0, r: 0.8 },
-                { ox: -0.15, oy: 0.18, r: 0.7 },
-                { ox: -0.07, oy: 0.09, r: 0.45 },
-            ], color: [175, 210, 210], x: 0.1, y: 0.75, vx: 0.4, vy: 0.2, phase: 3.6 },
-
-            { parts: [
-                { ox: 0, oy: 0, r: 0.75 },
-                { ox: 0.12, oy: -0.15, r: 0.65 },
-                { ox: 0.06, oy: -0.07, r: 0.35 },
-            ], color: [220, 210, 195], x: 0.85, y: 0.55, vx: -0.28, vy: -0.32, phase: 4.8 },
-
-            { parts: [
-                { ox: 0, oy: 0, r: 0.95 },
-                { ox: -0.2, oy: -0.12, r: 0.75 },
-                { ox: -0.1, oy: -0.06, r: 0.4 },
-            ], color: [170, 190, 225], x: 0.6, y: 0.1, vx: -0.2, vy: 0.38, phase: 6.0 },
-
-            { parts: [
-                { ox: 0, oy: 0, r: 0.85 },
-                { ox: 0.17, oy: 0.15, r: 0.75 },
-                { ox: 0.08, oy: 0.07, r: 0.35 },
-            ], color: [200, 190, 220], x: 0.35, y: 0.4, vx: 0.32, vy: -0.22, phase: 7.2 },
-
-            { parts: [
-                { ox: 0, oy: 0, r: 0.75 },
-                { ox: -0.13, oy: 0.18, r: 0.65 },
-                { ox: -0.06, oy: 0.1, r: 0.4 },
-            ], color: [215, 205, 200], x: 0.9, y: 0.85, vx: -0.35, vy: -0.25, phase: 8.4 },
-
-            { parts: [
-                { ox: 0, oy: 0, r: 0.7 },
-                { ox: 0.16, oy: -0.1, r: 0.6 },
-                { ox: 0.08, oy: -0.05, r: 0.35 },
-            ], color: [185, 210, 205], x: 0.45, y: 0.9, vx: 0.22, vy: -0.4, phase: 9.6 },
-        ];
-
-        const baseRadius = 0.32;
-
-        const draw = () => {
-            this._time += 0.012;
-            const w = canvas.width;
-            const h = canvas.height;
-            const dim = Math.min(w, h);
-
-            ctx.fillStyle = '#f0f0f0';
-            ctx.fillRect(0, 0, w, h);
-
-            for (const blob of blobs) {
-                const t = this._time;
-                const cx = (blob.x + Math.sin(t * blob.vx + blob.phase) * 0.22) * w;
-                const cy = (blob.y + Math.cos(t * blob.vy + blob.phase * 0.7) * 0.22) * h;
-
-                for (const part of blob.parts) {
-                    const wobble = Math.sin(t * 2.5 + part.ox * 25 + blob.phase) * 0.02;
-                    const px = cx + (part.ox + wobble) * dim;
-                    const py = cy + (part.oy + wobble * 0.7) * dim;
-                    const pr = part.r * baseRadius * dim;
-
-                    const grad = ctx.createRadialGradient(px, py, 0, px, py, pr);
-                    grad.addColorStop(0, `rgba(${blob.color[0]}, ${blob.color[1]}, ${blob.color[2]}, 0.55)`);
-                    grad.addColorStop(0.4, `rgba(${blob.color[0]}, ${blob.color[1]}, ${blob.color[2]}, 0.3)`);
-                    grad.addColorStop(0.7, `rgba(${blob.color[0]}, ${blob.color[1]}, ${blob.color[2]}, 0.1)`);
-                    grad.addColorStop(1, `rgba(${blob.color[0]}, ${blob.color[1]}, ${blob.color[2]}, 0)`);
-
-                    ctx.fillStyle = grad;
-                    ctx.fillRect(0, 0, w, h);
-                }
+    async next(step) {
+        if (step === 0 && this.user) step = 1;
+        this.error = '';
+        await this.save(step);
+        if (step !== 2) this.stopConfetti();
+        this.step = step;
+        if (step === 1) {
+            this.loading = true;
+            try {
+                await this.checkPermissions();
+            } finally {
+                this.loading = false;
             }
-
-            this._animId = requestAnimationFrame(draw);
-        };
-
-        draw();
-    }
-
-    handleContextInput(e) {
-        this.contextText = e.target.value;
-    }
-
-    async completeOnboarding() {
-        if (this.contextText.trim()) {
-            await cheatingDaddy.storage.updatePreference('customPrompt', this.contextText.trim());
+            if (this.accessReady) return this.next(2);
         }
-        await cheatingDaddy.storage.updateConfig('onboarded', true);
-        this.onComplete();
-    }
-
-    renderSlide() {
-        if (this.currentSlide === 0) {
-            return html`
-                <div class="slide">
-                    <div class="slide-title">Optimus</div>
-                    <div class="slide-text">Real-time AI that listens, watches, and helps during interviews, meetings, and exams.</div>
-                    <div class="actions">
-                        <button class="btn-primary" @click=${() => { this.currentSlide = 1; }}>Continue</button>
-                    </div>
-                </div>
-            `;
+        if (step === 2) {
+            await this.updateComplete;
+            this.celebrate();
         }
-
-        return html`
-            <div class="slide">
-                <div class="slide-title">Add context</div>
-                <div class="slide-text">Paste your resume or any info the AI should know. You can skip this and add it later.</div>
-                <textarea
-                    class="context-input"
-                    placeholder="Resume, job description, notes..."
-                    .value=${this.contextText}
-                    @input=${this.handleContextInput}
-                ></textarea>
-                <div class="actions">
-                    <button class="btn-primary" @click=${this.completeOnboarding}>Get Started</button>
-                    <button class="btn-back" @click=${() => { this.currentSlide = 0; }}>Back</button>
-                </div>
-            </div>
-        `;
     }
-
+    get accessReady() {
+        return this.permissions.microphone === 'granted' && this.permissions.screen === 'granted' && this.audioReady;
+    }
+    async checkPermissions() {
+        if (this.checking) return;
+        this.checking = true;
+        try {
+            const status = await this.invoke('status');
+            this.permissions = status.mac
+                ? status
+                : {
+                      ...status,
+                      microphone: this.permissions.microphone === 'granted' ? 'granted' : status.microphone,
+                      screen: this.permissions.screen || status.screen,
+                  };
+            if (this.permissions.screen !== 'granted') this.audioReady = false;
+            if (this.step === 1 && status.mac && status.screen === 'granted' && !this.audioReady) {
+                this.audioReady = await this.invoke('audio');
+            }
+        } catch {
+            this.error = 'Could not check permissions. Please try again.';
+        } finally {
+            this.checking = false;
+        }
+    }
+    async action(work) {
+        if (this.busy) return;
+        this.busy = true;
+        this.error = '';
+        try {
+            await work();
+        } catch (e) {
+            this.error = e.message || 'Something went wrong. Please try again.';
+        } finally {
+            this.busy = false;
+        }
+    }
+    get validEmail() {
+        const email = this.email.trim();
+        return email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+    }
+    async submit(e) {
+        e.preventDefault();
+        if (!this.codeSent && !this.validEmail) return;
+        await this.action(async () => {
+            if (!this.codeSent) {
+                await cheatingDaddy.auth.sendCode(this.email.trim().toLowerCase());
+                this.codeSent = true;
+                this.cooldown = 24;
+            } else {
+                this.user = (await cheatingDaddy.auth.verifyCode(this.email.trim().toLowerCase(), this.code)).user;
+                this.code = '';
+                await cheatingDaddy.storage.updatePreference('lastOpenedLocal', false);
+                await this.next(1);
+            }
+        });
+    }
+    async microphone() {
+        await this.action(async () => {
+            if (this.permissions.mac) await this.invoke('microphone');
+            else {
+                const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                stream.getTracks().forEach(t => t.stop());
+                this.permissions = { ...this.permissions, microphone: 'granted' };
+            }
+            await this.checkPermissions();
+        });
+    }
+    async screen() {
+        await this.action(async () => {
+            this.screenRequested = true;
+            await this.save();
+            if (this.permissions.mac) {
+                await this.invoke('screen');
+                await this.checkPermissions();
+                if (this.permissions.screen === 'granted') {
+                    if (!this.audioReady)
+                        this.error = 'System audio is not ready yet. Enable access in System Settings, then restart and check again.';
+                }
+            } else {
+                const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+                this.audioReady = stream.getAudioTracks().some(t => t.readyState === 'live');
+                stream.getTracks().forEach(t => t.stop());
+                this.permissions = { ...this.permissions, screen: 'granted' };
+                if (!this.audioReady) this.error = 'No system audio track was available. You can continue and configure audio later.';
+            }
+        });
+    }
+    async finish(local) {
+        await this.action(async () => {
+            await cheatingDaddy.storage.updatePreference('lastOpenedLocal', local);
+            await cheatingDaddy.storage.updateConfig('onboardingState', { version: 1, step: 2, completedAt: Date.now() });
+            await cheatingDaddy.storage.updateConfig('onboarded', true);
+            this.onComplete();
+        });
+    }
+    stopConfetti() {
+        clearInterval(this.confettiTimer);
+        this.confettiTimer = null;
+        this.confetti?.reset();
+    }
+    celebrate() {
+        this.stopConfetti();
+        if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        const canvas = this.shadowRoot.querySelector('canvas');
+        if (!canvas) return;
+        this.confetti = confetti.create(canvas, { resize: true, disableForReducedMotion: true });
+        let bursts = 0;
+        // Stagger small library emissions rather than dropping one synchronized sheet.
+        this.confettiTimer = setInterval(() => {
+            const batches = bursts < 36 ? 5 : Math.max(1, Math.ceil((60 - bursts) / 4.8));
+            for (let batch = 0; batch < batches; batch++) {
+                this.confetti({
+                    particleCount: 2,
+                    angle: 270,
+                    spread: 70,
+                    startVelocity: 3 + Math.random() * 9,
+                    gravity: 0.65 + Math.random() * 0.45,
+                    drift: (Math.random() - 0.5) * 0.6,
+                    ticks: 400,
+                    scalar: 1 + Math.random() * 0.4,
+                    origin: { x: Math.random(), y: -0.03 - Math.random() * 0.15 },
+                });
+            }
+            if (++bursts >= 60) {
+                clearInterval(this.confettiTimer);
+                this.confettiTimer = null;
+            }
+        }, 40);
+    }
+    permissionCheck() {
+        return html`<span class="ready" role="img" aria-label="Access enabled">
+            <svg
+                viewBox="0 0 256 256"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="24"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+            >
+                <polyline points="216 72 104 184 48 128"></polyline>
+            </svg>
+        </span>`;
+    }
     render() {
-        return html`
-            <div class="onboarding">
-                <canvas class="aurora"></canvas>
-                <canvas class="dither"></canvas>
-                ${this.renderSlide()}
-            </div>
-        `;
+        return html`<header>
+                <div class="onboarding-heading">
+                    <div class="wordmark">optimus</div>
+                    <progress aria-label="Setup progress" max="3" value=${this.step + 1}></progress>
+                </div>
+                <button class="onboarding-close" type="button" aria-label="Close" @click=${() => this.onClose()}>
+                    <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">
+                        <path
+                            d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"
+                        />
+                    </svg>
+                </button>
+            </header>
+            <main>
+                <div class="panel">
+                    ${
+                        this.loading
+                            ? html`<p>Loading setup…</p>`
+                            : this.step === 0
+                              ? html`
+                                    <h1>Try Optimus Cloud.</h1>
+                                    <p>Live answers from your meeting audio and screen, without downloading models.</p>
+                                    <form @submit=${e => this.submit(e)}>
+                                        <label for="auth">${this.codeSent ? 'Verification code' : 'Email address'}</label>
+                                        ${
+                                            this.codeSent
+                                                ? html`<input
+                                                      id="auth"
+                                                      inputmode="numeric"
+                                                      autocomplete="one-time-code"
+                                                      placeholder="6-digit code"
+                                                      pattern="[0-9]{6}"
+                                                      maxlength="6"
+                                                      required
+                                                      .value=${this.code}
+                                                      @input=${e => (this.code = e.target.value)}
+                                                      ?disabled=${this.busy}
+                                                  />`
+                                                : html`<input
+                                                      id="auth"
+                                                      type="email"
+                                                      autocomplete="email"
+                                                      placeholder="you@example.com"
+                                                      required
+                                                      .value=${this.email}
+                                                      @input=${e => (this.email = e.target.value)}
+                                                      ?disabled=${this.busy}
+                                                  />`
+                                        }
+                                        <div class="actions">
+                                            ${
+                                                this.codeSent
+                                                    ? html`
+                                                          <button
+                                                              type="button"
+                                                              class="text"
+                                                              ?disabled=${this.busy}
+                                                              @click=${() => {
+                                                                  this.codeSent = false;
+                                                                  this.code = '';
+                                                              }}
+                                                          >
+                                                              Change email</button
+                                                          ><button
+                                                              type="button"
+                                                              class="text"
+                                                              ?disabled=${this.busy || this.cooldown > 0}
+                                                              @click=${() =>
+                                                                  this.action(async () => {
+                                                                      await cheatingDaddy.auth.sendCode(this.email.trim().toLowerCase());
+                                                                      this.cooldown = 24;
+                                                                  })}
+                                                          >
+                                                              ${this.cooldown ? 'Resend shortly' : 'Resend code'}
+                                                          </button>
+                                                      `
+                                                    : html`<button
+                                                          type="button"
+                                                          class="text"
+                                                          ?disabled=${this.busy}
+                                                          @click=${() => this.action(() => this.next(1))}
+                                                      >
+                                                          Skip login
+                                                      </button>`
+                                            }
+
+                                            <button
+                                                type="submit"
+                                                class="button ${this.codeSent || this.validEmail ? 'primary' : ''}"
+                                                ?disabled=${this.busy || (!this.codeSent && !this.validEmail)}
+                                            >
+                                                ${this.busy ? 'Please wait…' : this.codeSent ? 'Verify and continue' : 'Continue'}
+                                            </button>
+                                        </div>
+                                    </form>
+                                `
+                              : this.step === 1
+                                ? html`<h1>Set up access.</h1>
+                                      <div class="row">
+                                          <div>Microphone<small>Hear your side of the conversation.</small></div>
+                                          ${this.permissions.microphone === 'granted' ? this.permissionCheck() : html`<button class="button" ?disabled=${this.busy} @click=${() => this.microphone()}>Enable</button>`}
+                                      </div>
+                                      <div class="row">
+                                          <div>Screen & system audio<small>Read your screen and hear meeting audio.</small></div>
+                                          ${this.audioReady && this.permissions.screen === 'granted' ? this.permissionCheck() : html`<button class="button" ?disabled=${this.busy || this.checking} @click=${() => this.screen()}>${this.checking ? 'Checking…' : 'Enable'}</button>`}
+                                      </div>
+                                      <div class="actions">
+                                          <button type="button" class="text" ?disabled=${this.busy} @click=${() => this.action(() => this.next(2))}>
+                                              Skip for now
+                                          </button>
+                                          ${
+                                              this.audioReady && this.permissions.microphone === 'granted'
+                                                  ? html`<button
+                                                        class="button primary"
+                                                        ?disabled=${this.busy}
+                                                        @click=${() => this.action(() => this.next(2))}
+                                                    >
+                                                        Continue
+                                                    </button>`
+                                                  : ''
+                                          }
+                                      </div> `
+                                : html`<h1>You’re in.</h1>
+                                      <ul class="features">
+                                          <li><img src="assets/icons/phosphor/sparkle.svg" alt="" />State-of-the-art AI</li>
+                                          <li><img src="assets/icons/phosphor/lightning.svg" alt="" />Automatic answers</li>
+                                          <li><img src="assets/icons/phosphor/smiley.svg" alt="" />Best user experience</li>
+                                          <li><img src="assets/icons/phosphor/sliders-horizontal.svg" alt="" />Customizable AI</li>
+                                          <li><img src="assets/icons/phosphor/eye-slash.svg" alt="" />Invisible to screen share</li>
+                                      </ul>
+                                      <div class="actions">
+                                          ${!this.user ? html`<button class="text" ?disabled=${this.busy} @click=${() => this.action(() => this.next(0))}>Try Cloud</button>` : ''}
+                                          <button class="button primary" ?disabled=${this.busy} @click=${() => this.finish(!this.user)}>
+                                              ${this.user ? 'Try Cloud now' : 'Continue to Optimus'}
+                                          </button>
+                                      </div>
+                                      <canvas aria-hidden="true"></canvas>`
+                    }
+                    ${this.error ? html`<p class="error" role="alert">${this.error}</p>` : ''}
+                </div>
+            </main>`;
     }
 }
-
 customElements.define('onboarding-view', OnboardingView);

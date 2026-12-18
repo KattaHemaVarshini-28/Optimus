@@ -1,3 +1,4 @@
+import { brandStyles } from '../brandStyles.js';
 import { html, css, LitElement } from '../../assets/lit-core-2.7.4.min.js';
 import { unifiedPageStyles } from './sharedPageStyles.js';
 
@@ -10,9 +11,6 @@ export class FeedbackView extends LitElement {
             .feedback-embed {
                 width: 100%;
                 height: min(78vh, 900px);
-                border: 1px solid var(--border);
-                border-radius: var(--radius-md);
-                background: var(--bg-elevated);
                 overflow: hidden;
             }
 
@@ -20,24 +18,19 @@ export class FeedbackView extends LitElement {
                 width: 100%;
                 height: 100%;
                 border: 0;
-                background: #fff;
+                background: var(--neutral-ffffff, #ffffff);
             }
         `,
+        brandStyles,
     ];
 
     render() {
         return html`
             <div class="unified-page">
                 <div class="unified-wrap">
-                    <div class="page-title">Feedback</div>
-
                     <section class="surface">
                         <div class="feedback-embed">
-                            <iframe
-                                class="feedback-iframe"
-                                src=${FEEDBACK_FORM_URL}
-                                title="Feedback Form"
-                            ></iframe>
+                            <iframe class="feedback-iframe" src=${FEEDBACK_FORM_URL} title="Feedback Form"></iframe>
                         </div>
                     </section>
                 </div>

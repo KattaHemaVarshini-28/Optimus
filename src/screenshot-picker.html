@@ -1,0 +1,26 @@
+<!doctype html>
+<html data-theme="dark">
+    <head>
+        <meta charset="utf-8" />
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src blob:; script-src 'self'; style-src 'self'" />
+        <title>Analyze screen</title>
+        <link rel="stylesheet" href="screenshot-picker.css" />
+    </head>
+    <body>
+        <header>
+            <strong>Analyze screen</strong>
+            <span id="hint">Drag to select an area, or capture the whole screen</span>
+        </header>
+        <main id="stage">
+            <div id="frame" hidden>
+                <img id="shot" alt="Captured screen" draggable="false" />
+                <div id="selection" hidden></div>
+            </div>
+        </main>
+        <footer>
+            <button id="cancel" title="Cancel (Esc)">Cancel</button>
+            <button id="capture" title="Capture (Enter)" disabled>Capture</button>
+        </footer>
+        <script src="screenshot-picker.js"></script>
+    </body>
+</html>

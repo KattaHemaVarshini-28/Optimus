@@ -18,12 +18,12 @@ if exist "%SCRIPT_DIR%out\Optimus-win32-x64\Optimus.exe" (
 )
 
 :: 3. Check for local installer
-if exist "%SCRIPT_DIR%Optimus-0.8.0 Setup.exe" (
-    start "" "%SCRIPT_DIR%Optimus-0.8.0 Setup.exe"
+if exist "%SCRIPT_DIR%Optimus-1.0.6 Setup.exe" (
+    start "" "%SCRIPT_DIR%Optimus-1.0.6 Setup.exe"
     exit /b 0
 )
-if exist "%SCRIPT_DIR%out\make\squirrel.windows\x64\Optimus-0.8.0 Setup.exe" (
-    start "" "%SCRIPT_DIR%out\make\squirrel.windows\x64\Optimus-0.8.0 Setup.exe"
+if exist "%SCRIPT_DIR%out\make\squirrel.windows\x64\Optimus-1.0.6 Setup.exe" (
+    start "" "%SCRIPT_DIR%out\make\squirrel.windows\x64\Optimus-1.0.6 Setup.exe"
     exit /b 0
 )
 
@@ -42,7 +42,7 @@ if %errorlevel% equ 0 (
 :: 5. Download and launch the standalone installer automatically
 echo [Optimus] Downloading installer from GitHub Releases...
 set "TEMP_SETUP=%TEMP%\Optimus-Setup.exe"
-powershell -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; (New-Object Net.WebClient).DownloadFile('https://github.com/KattaHemaVarshini-28/Optimus/releases/download/v0.8.0/Optimus-0.8.0-Setup.exe', '%TEMP_SETUP%')"
+powershell -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; (New-Object Net.WebClient).DownloadFile('https://github.com/KattaHemaVarshini-28/Optimus/releases/download/v1.0.6/Optimus-1.0.6-Setup.exe', '%TEMP_SETUP%')"
 
 if exist "%TEMP_SETUP%" (
     echo [Optimus] Installing and launching...
@@ -52,3 +52,4 @@ if exist "%TEMP_SETUP%" (
 
 echo [Optimus] Could not automatically launch. Please install Node.js (https://nodejs.org) or download Optimus from GitHub Releases.
 pause
+
