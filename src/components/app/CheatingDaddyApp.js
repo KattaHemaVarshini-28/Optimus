@@ -1135,12 +1135,12 @@ export class CheatingDaddyApp extends LitElement {
     }
 
     async handleSendText(message) {
+        this._awaitingNewResponse = true;
+        this.setStatus('Generating response...');
         const result = await window.cheatingDaddy.sendTextMessage(message);
         if (!result.success) {
+            this._awaitingNewResponse = false;
             this.setStatus('Error sending message: ' + result.error);
-        } else {
-            this.setStatus('Message sent...');
-            this._awaitingNewResponse = true;
         }
     }
 
@@ -1240,6 +1240,8 @@ export class CheatingDaddyApp extends LitElement {
                         .responses=${this.responses}
                         .currentResponseIndex=${this.currentResponseIndex}
                         .selectedProfile=${this.selectedProfile}
+                        .statusText=${this.statusText}
+                        .isAwaitingResponse=${this._awaitingNewResponse}
                         .onSendText=${msg => this.handleSendText(msg)}
                         .shouldAnimateResponse=${this.shouldAnimateResponse}
                         @response-index-changed=${this.handleResponseIndexChanged}
@@ -1399,7 +1401,7 @@ export class CheatingDaddyApp extends LitElement {
 
         return html`
             <div class="live-bar">
-                <div class="live-bar-left">
+                <div class="live-bar-left" style="gap: 10px; min-width: 0;">
                     <button class="live-bar-back" @click=${() => this.handleClose()} title="End session">
                         <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">
                             <path
@@ -1407,6 +1409,7 @@ export class CheatingDaddyApp extends LitElement {
                             />
                         </svg>
                     </button>
+                    ${this.statusText ? html`<span class="live-bar-text" style="overflow:hidden;text-overflow:ellipsis;max-width:220px;">${this.statusText}</span>` : ''}
                 </div>
                 <div class="live-bar-right">
                     ${this._liveBilling?.mode === 'trial' && Number.isFinite(this._liveBilling.minutesRemaining)

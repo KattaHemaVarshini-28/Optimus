@@ -15,7 +15,7 @@ async function captureScreen(main) {
             },
         })
         .catch(() => []);
-    const source = sources.find(s => s.display_id === String(display.id)) || (sources.length === 1 ? sources[0] : null);
+    const source = sources.find(s => s.display_id === String(display.id)) || sources[0] || null;
     if (!source || source.thumbnail.isEmpty()) throw new Error('Could not capture this display. Check screen recording permissions.');
     return source.thumbnail;
 }

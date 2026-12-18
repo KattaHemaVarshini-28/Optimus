@@ -530,6 +530,8 @@ export class AssistantView extends LitElement {
         responses: { type: Array },
         currentResponseIndex: { type: Number },
         selectedProfile: { type: String },
+        statusText: { type: String },
+        isAwaitingResponse: { type: Boolean },
         onSendText: { type: Function },
         shouldAnimateResponse: { type: Boolean },
         isAnalyzing: { type: Boolean, state: true },
@@ -543,6 +545,8 @@ export class AssistantView extends LitElement {
         this.responses = [];
         this.currentResponseIndex = -1;
         this.selectedProfile = 'interview';
+        this.statusText = '';
+        this.isAwaitingResponse = false;
         this.onSendText = () => {};
         this.isAnalyzing = false;
         this._animFrame = null;
@@ -564,9 +568,13 @@ export class AssistantView extends LitElement {
 
     getCurrentResponse() {
         const profileNames = this.getProfileNames();
-        return this.responses.length > 0 && this.currentResponseIndex >= 0
-            ? this.responses[this.currentResponseIndex]
-            : `Listening to your ${profileNames[this.selectedProfile] || 'session'}...`;
+        if (this.responses.length > 0 && this.currentResponseIndex >= 0) {
+            return this.responses[this.currentResponseIndex];
+        }
+        if (this.isAwaitingResponse || this.isAnalyzing) {
+            return this.statusText || 'Generating response...';
+        }
+        return `Listening to your ${profileNames[this.selectedProfile] || 'session'}...`;
     }
 
     renderMarkdown(content) {
@@ -912,7 +920,13 @@ export class AssistantView extends LitElement {
 
     updated(changedProperties) {
         super.updated(changedProperties);
-        if (changedProperties.has('responses') || changedProperties.has('currentResponseIndex')) {
+        if (
+            changedProperties.has('responses') ||
+            changedProperties.has('currentResponseIndex') ||
+            changedProperties.has('isAwaitingResponse') ||
+            changedProperties.has('isAnalyzing') ||
+            changedProperties.has('statusText')
+        ) {
             this.updateResponseContent();
         }
 
@@ -942,6 +956,11 @@ export class AssistantView extends LitElement {
 
         return html`
             <div class="response-container" id="responseContainer"></div>
+            ${
+                (this.isAwaitingResponse || this.isAnalyzing) && this.responses.length > 0
+                    ? html`<div style="padding: 4px 16px; font-size: 12px; font-family: var(--font-mono); color: var(--text-muted);">${this.statusText || 'Generating response...'}</div>`
+                    : ''
+            }
 
             ${
                 hasMultipleResponses

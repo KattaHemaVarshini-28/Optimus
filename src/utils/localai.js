@@ -1,5 +1,7 @@
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
+const { nativeImage } = require('electron');
 const { getSystemPrompt } = require('./prompts');
 const { sendToRenderer, initializeNewSession, saveConversationTurn } = require('./gemini');
 const {
@@ -199,19 +201,62 @@ async function readStreamingResponse(response, onText) {
             const data = line.slice(6).trim();
             if (!data || data === '[DONE]') continue;
 
-            const event = JSON.parse(data);
-            const token = event.choices?.[0]?.delta?.content || '';
-            if (!token) continue;
+            try {
+                const event = JSON.parse(data);
+                const delta = event.choices?.[0]?.delta;
+                const token = delta?.content || delta?.reasoning_content || '';
+                if (!token) continue;
 
-            fullText += token;
-            onText(fullText);
+                fullText += token;
+                const cleaned = fullText.replace(/<think>[\s\S]*?(?:<\/think>|$)/gi, '').trimStart();
+                if (cleaned) {
+                    onText(cleaned);
+                }
+            } catch {
+                // Ignore partial/malformed SSE frames
+            }
         }
     }
 
-    return fullText;
+    return fullText.replace(/<think>[\s\S]*?(?:<\/think>|$)/gi, '').trim();
 }
 
-async function requestLlama(messages, onText) {
+function buildLocalSystemPrompt(profile, customPrompt) {
+    const roles = {
+        interview: 'job interview assistant',
+        sales: 'sales call assistant',
+        meeting: 'meeting assistant',
+        presentation: 'presentation assistant',
+        negotiation: 'negotiation assistant',
+        exam: 'exam and coding assistant',
+    };
+    const role = roles[profile] || 'helpful assistant';
+    const base = `You are a concise ${role}. Give direct, ready-to-use answers in markdown. Keep responses short and clear.`;
+    const ctx = (customPrompt || '').trim();
+    if (!ctx) return base;
+    return `${base} Context: ${ctx.slice(0, 600)}`;
+}
+
+function downscaleImageForLocal(base64Data, maxSide = 640) {
+    try {
+        const img = nativeImage.createFromBuffer(Buffer.from(base64Data, 'base64'));
+        if (img.isEmpty()) return base64Data;
+        const size = img.getSize();
+        const largest = Math.max(size.width, size.height);
+        if (largest <= maxSide) return base64Data;
+        const scale = maxSide / largest;
+        const resized = img.resize({
+            width: Math.max(1, Math.round(size.width * scale)),
+            height: Math.max(1, Math.round(size.height * scale)),
+            quality: 'good',
+        });
+        return resized.toJPEG(75).toString('base64');
+    } catch {
+        return base64Data;
+    }
+}
+
+async function requestLlama(messages, onText, maxTokens = 512) {
     if (!llamaBaseUrl) {
         throw new Error('Llama server is not running');
     }
@@ -223,7 +268,8 @@ async function requestLlama(messages, onText) {
             model: 'local',
             messages,
             stream: true,
-            max_tokens: 2048,
+            cache_prompt: true,
+            max_tokens: maxTokens,
             chat_template_kwargs: {
                 enable_thinking: false,
             },
@@ -244,11 +290,12 @@ async function sendToLlama(transcription) {
         content: transcription.trim(),
     });
 
-    if (localConversationHistory.length > 20) {
-        localConversationHistory = localConversationHistory.slice(-20);
+    if (localConversationHistory.length > 10) {
+        localConversationHistory = localConversationHistory.slice(-10);
     }
 
     try {
+        sendToRenderer('update-status', 'Generating response...');
         const messages = [{ role: 'system', content: currentSystemPrompt || 'You are a helpful assistant.' }, ...localConversationHistory];
 
         let isFirst = true;
@@ -270,6 +317,7 @@ async function sendToLlama(transcription) {
     } catch (error) {
         console.error('[LocalAI] Llama error:', error);
         sendToRenderer('update-status', 'Local AI error: ' + error.message);
+        sendToRenderer('new-response', `**Local AI Error:** ${error.message}`);
         throw error;
     }
 }
@@ -393,6 +441,7 @@ async function startLlamaServer(executablePath, modelPath, projectorPath) {
     }
 
     const port = await getAvailablePort();
+    const physicalThreads = Math.max(1, Math.min(8, Math.floor((os.cpus()?.length || 4) / 2)));
     const argumentsList = [
         '--host',
         '127.0.0.1',
@@ -401,7 +450,11 @@ async function startLlamaServer(executablePath, modelPath, projectorPath) {
         '--alias',
         'local',
         '-c',
-        '8192',
+        '2048',
+        '-np',
+        '1',
+        '-t',
+        String(physicalThreads),
         '-m',
         modelPath,
         '--mmproj',
@@ -430,7 +483,7 @@ async function initializeLocalSession(model, whisperModel, profile, customPrompt
         closeLocalSession();
         initializationController = new AbortController();
         llamaCacheSnapshot = getDirectoryEntries(path.join(getModelsDirectory(), 'llama'));
-        currentSystemPrompt = getSystemPrompt(profile, customPrompt, false);
+        currentSystemPrompt = buildLocalSystemPrompt(profile, customPrompt);
         llamaModel = model;
 
         const nativeFiles = await prepareNativeFiles(model, whisperModel, initializationController.signal);
@@ -543,29 +596,25 @@ async function sendLocalImage(base64Data, prompt) {
         return { success: false, error: 'No active local session' };
     }
 
+    const optimizedBase64 = downscaleImageForLocal(base64Data, 640);
+    const localImagePrompt = 'Answer the question or code shown in this image concisely and directly.';
     const userMessage = {
         role: 'user',
         content: [
-            { type: 'text', text: prompt },
+            { type: 'text', text: localImagePrompt },
             {
                 type: 'image_url',
                 image_url: {
-                    url: `data:image/jpeg;base64,${base64Data}`,
+                    url: `data:image/jpeg;base64,${optimizedBase64}`,
                 },
             },
         ],
     };
 
-    localConversationHistory.push({ role: 'user', content: prompt });
-    if (localConversationHistory.length > 20) {
-        localConversationHistory = localConversationHistory.slice(-20);
-    }
-
     try {
-        sendToRenderer('update-status', 'Analyzing image...');
+        sendToRenderer('update-status', 'Analyzing image locally...');
         const messages = [
             { role: 'system', content: currentSystemPrompt || 'You are a helpful assistant.' },
-            ...localConversationHistory.slice(0, -1),
             userMessage,
         ];
 
@@ -573,9 +622,10 @@ async function sendLocalImage(base64Data, prompt) {
         const fullText = await requestLlama(messages, text => {
             sendToRenderer(isFirst ? 'new-response' : 'update-response', text);
             isFirst = false;
-        });
+        }, 512);
 
         if (fullText.trim()) {
+            localConversationHistory.push({ role: 'user', content: '[Screen analysis]' });
             localConversationHistory.push({ role: 'assistant', content: fullText.trim() });
             saveConversationTurn(prompt, fullText);
         }
@@ -585,6 +635,7 @@ async function sendLocalImage(base64Data, prompt) {
     } catch (error) {
         console.error('[LocalAI] Image error:', error);
         sendToRenderer('update-status', 'Local AI image error: ' + error.message);
+        sendToRenderer('new-response', `**Local AI Image Error:** ${error.message}`);
         return { success: false, error: error.message };
     }
 }
