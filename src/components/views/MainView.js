@@ -745,8 +745,8 @@ export class MainView extends LitElement {
         this._groqKey = '';
         this._openaiKey = '';
         this._geminiLiveModel = 'gemini-3.1-flash-live-preview';
-        this._groqModel = 'qwen/qwen3.6-27b';
-        this._groqImageModel = 'qwen/qwen3.6-27b';
+        this._groqModel = 'qwen/qwen3.8-27b';
+        this._groqImageModel = 'qwen/qwen3.8-27b';
         this._disableGroqThinking = true;
         this._tokenError = false;
         this._keyError = false;
@@ -784,8 +784,8 @@ export class MainView extends LitElement {
             this._groqKey = (await cheatingDaddy.storage.getGroqApiKey().catch(() => '')) || '';
             this._openaiKey = creds.openaiKey || '';
             this._geminiLiveModel = config.geminiLiveModel || 'gemini-3.1-flash-live-preview';
-            this._groqModel = config.groqModel || 'qwen/qwen3.6-27b';
-            this._groqImageModel = config.groqImageModel || 'qwen/qwen3.6-27b';
+            this._groqModel = config.groqModel || 'qwen/qwen3.8-27b';
+            this._groqImageModel = config.groqImageModel || 'qwen/qwen3.8-27b';
             this._disableGroqThinking = config.disableGroqThinking === true;
 
             // Load local AI settings
@@ -1600,45 +1600,56 @@ export class MainView extends LitElement {
                     >
                         ${buttonLabel}
                     </button>
-                    ${this._cloudAuthError
-                        ? html`
-                              <p class="auth-error cloud-auth-error" role="alert">
-                                  ${this._cloudAuthError}
-                                  ${isBillingErrorCode(this._cloudAuthErrorCode) || this._cloudAuthErrorCode === 'session_running'
-                                      ? html`
-                                            <button
-                                                type="button"
-                                                class="auth-text-button"
-                                                style="margin-left:8px;"
-                                                @click=${() => this.onExternalLink(this._dashboardUrl)}
-                                            >
-                                                Open dashboard
-                                            </button>
-                                        `
-                                      : ''}
-                              </p>
-                          `
-                        : ''}
-                    ${this._cloudUser && plan?.canStart
-                        ? html`
-                              <button
-                                  type="button"
-                                  class="auth-text-button"
-                                  style="margin-top:8px;"
-                                  @click=${() => this.onExternalLink(this._dashboardUrl)}
-                              >
-                                  ${plan.actionLabel}
-                              </button>
-                          `
-                        : ''}
+                    ${
+                        this._cloudAuthError
+                            ? html`
+                                  <p class="auth-error cloud-auth-error" role="alert">
+                                      ${this._cloudAuthError}
+                                      ${
+                                          isBillingErrorCode(this._cloudAuthErrorCode) || this._cloudAuthErrorCode === 'session_running'
+                                              ? html`
+                                                    <button
+                                                        type="button"
+                                                        class="auth-text-button"
+                                                        style="margin-left:8px;"
+                                                        @click=${() => this.onExternalLink(this._dashboardUrl)}
+                                                    >
+                                                        Open dashboard
+                                                    </button>
+                                                `
+                                              : ''
+                                      }
+                                  </p>
+                              `
+                            : ''
+                    }
+                    ${
+                        this._cloudUser && plan?.canStart
+                            ? html`
+                                  <button
+                                      type="button"
+                                      class="auth-text-button"
+                                      style="margin-top:8px;"
+                                      @click=${() => this.onExternalLink(this._dashboardUrl)}
+                                  >
+                                      ${plan.actionLabel}
+                                  </button>
+                              `
+                            : ''
+                    }
                 </div>
                 <div class="cloud-footer" style="display:flex; gap:16px; justify-content:center;">
-                    <button class="cloud-back" @click=${() => {
-                        this._homeSelection = 'byok';
-                        this._showCloud = false;
-                        void this._saveMode('byok');
-                        void this._rememberLocal(true);
-                    }}>Use own API keys</button>
+                    <button
+                        class="cloud-back"
+                        @click=${() => {
+                            this._homeSelection = 'byok';
+                            this._showCloud = false;
+                            void this._saveMode('byok');
+                            void this._rememberLocal(true);
+                        }}
+                    >
+                        Use own API keys
+                    </button>
                     <button class="cloud-back" @click=${() => this.shadowRoot.querySelector('.local-switch-dialog').showModal()}>Use Local AI</button>
                 </div>
             </div>
@@ -1724,8 +1735,8 @@ export class MainView extends LitElement {
                     <div class="help-section">
                         <div class="help-section-title">Native local AI</div>
                         <div class="help-section-text">
-                            Optimus runs llama.cpp and whisper.cpp directly. Everything stays on your computer — no external AI service or
-                            Ollama installation is required.
+                            Optimus runs llama.cpp and whisper.cpp directly. Everything stays on your computer — no external AI service or Ollama
+                            installation is required.
                         </div>
                     </div>
 

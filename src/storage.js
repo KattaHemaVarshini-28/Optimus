@@ -10,8 +10,8 @@ const DEFAULT_CONFIG = {
     onboarded: false,
     layout: 'normal',
     geminiLiveModel: 'gemini-3.1-flash-live-preview',
-    groqModel: 'qwen/qwen3.6-27b',
-    groqImageModel: 'qwen/qwen3.6-27b',
+    groqModel: 'qwen/qwen3.8-27b',
+    groqImageModel: 'qwen/qwen3.8-27b',
     disableGroqThinking: true,
 };
 
@@ -195,11 +195,11 @@ function initializeStorage() {
 function getConfig() {
     const saved = readJsonFile(getConfigPath(), {});
     const config = { ...DEFAULT_CONFIG, ...saved };
-    if (!config.groqModel || config.groqModel === 'llama-3.3-70b-versatile') {
-        config.groqModel = 'qwen/qwen3.6-27b';
+    if (!config.groqModel || config.groqModel === 'llama-3.3-70b-versatile' || config.groqModel === 'qwen/qwen3.6-27b') {
+        config.groqModel = 'qwen/qwen3.8-27b';
     }
-    if (!config.groqImageModel || config.groqImageModel === 'llama-3.2-11b-vision-preview') {
-        config.groqImageModel = 'qwen/qwen3.6-27b';
+    if (!config.groqImageModel || config.groqImageModel === 'llama-3.2-11b-vision-preview' || config.groqImageModel === 'qwen/qwen3.6-27b') {
+        config.groqImageModel = 'qwen/qwen3.8-27b';
     }
     if (!config.geminiLiveModel || config.geminiLiveModel === 'gemini-2.0-flash-realtime-exp') {
         config.geminiLiveModel = 'gemini-3.1-flash-live-preview';

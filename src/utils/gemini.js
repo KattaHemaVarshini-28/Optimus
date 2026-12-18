@@ -4,7 +4,16 @@ const { BrowserWindow, ipcMain } = require('electron');
 const { spawn } = require('child_process');
 const { saveDebugAudio } = require('../audioUtils');
 const { getSystemPrompt } = require('./prompts');
-const { getAvailableModel, incrementLimitCount, getApiKey, getGroqApiKey, incrementCharUsage, getConfig, getPreferences } = require('../storage');
+const {
+    getAvailableModel,
+    incrementLimitCount,
+    getApiKey,
+    getGroqApiKey,
+    incrementCharUsage,
+    getConfig,
+    updateConfig,
+    getPreferences,
+} = require('../storage');
 const { connectCloud, sendCloudAudio, sendCloudText, sendCloudImage, closeCloud, isCloudActive, setOnTurnComplete } = require('./cloud');
 const { startTransportLog, logTransportEvent, closeTransportLog } = require('./transportLogger');
 
@@ -345,6 +354,54 @@ function getGroqReasoningOptions(model, disableThinking) {
     return {};
 }
 
+async function resolveFallbackGroqModel(groqApiKey, failedModel) {
+    const preferredOrder = ['qwen/qwen3.8-27b', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b'];
+    try {
+        const res = await fetch('https://api.groq.com/openai/v1/models', {
+            headers: { Authorization: `Bearer ${groqApiKey}` },
+        });
+        if (res.ok) {
+            const payload = await res.json();
+            const availableIds = (payload?.data || []).map(item => item.id).filter(Boolean);
+            for (const candidate of preferredOrder) {
+                if (candidate !== failedModel && availableIds.includes(candidate)) {
+                    return candidate;
+                }
+            }
+            const firstChat = availableIds.find(
+                id =>
+                    id !== failedModel &&
+                    !id.includes('whisper') &&
+                    !id.includes('prompt-guard') &&
+                    !id.includes('orpheus') &&
+                    !id.includes('safeguard')
+            );
+            if (firstChat) return firstChat;
+        }
+    } catch (error) {
+        console.warn('Could not fetch Groq models list for fallback:', error.message);
+    }
+    return preferredOrder.find(candidate => candidate !== failedModel) || null;
+}
+
+async function callGroqChatCompletion(groqApiKey, model, messages, disableThinking) {
+    return fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+            Authorization: `Bearer ${groqApiKey}`,
+            'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+            model,
+            messages,
+            stream: true,
+            temperature: 0.7,
+            max_completion_tokens: GROQ_MAX_COMPLETION_TOKENS,
+            ...getGroqReasoningOptions(model, disableThinking),
+        }),
+    });
+}
+
 async function sendToGroq(transcription) {
     const groqApiKey = getGroqApiKey();
     if (!groqApiKey) {
@@ -358,7 +415,7 @@ async function sendToGroq(transcription) {
     }
 
     const config = getConfig();
-    const modelToUse = config.groqModel || 'qwen/qwen3.6-27b';
+    let modelToUse = config.groqModel || 'qwen/qwen3.8-27b';
 
     console.log(`Sending to Groq (${modelToUse}):`, transcription.substring(0, 100) + '...');
     logTransportEvent('groq.text.request', {
@@ -377,23 +434,21 @@ async function sendToGroq(transcription) {
 
     const trimmedHistory = trimConversationHistoryForGroq(groqConversationHistory, 14000);
     const systemPrompt = currentSystemPrompt || 'You are a helpful assistant.';
+    const messagesPayload = [{ role: 'system', content: systemPrompt }, ...trimmedHistory];
 
     try {
-        const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-            method: 'POST',
-            headers: {
-                Authorization: `Bearer ${groqApiKey}`,
-                'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-                model: modelToUse,
-                messages: [{ role: 'system', content: systemPrompt }, ...trimmedHistory],
-                stream: true,
-                temperature: 0.7,
-                max_completion_tokens: GROQ_MAX_COMPLETION_TOKENS,
-                ...getGroqReasoningOptions(modelToUse, config.disableGroqThinking),
-            }),
-        });
+        let response = await callGroqChatCompletion(groqApiKey, modelToUse, messagesPayload, config.disableGroqThinking);
+
+        if (response.status === 404) {
+            const fallbackModel = await resolveFallbackGroqModel(groqApiKey, modelToUse);
+            if (fallbackModel) {
+                console.warn(`Groq model "${modelToUse}" returned 404; retrying with "${fallbackModel}"`);
+                modelToUse = fallbackModel;
+                updateConfig('groqModel', fallbackModel);
+                invalidateConfigCache();
+                response = await callGroqChatCompletion(groqApiKey, modelToUse, messagesPayload, config.disableGroqThinking);
+            }
+        }
 
         if (!response.ok) {
             const errorText = await response.text();
@@ -402,7 +457,9 @@ async function sendToGroq(transcription) {
                 status: response.status,
                 body: errorText,
             });
+            groqConversationHistory.pop();
             sendToRenderer('update-status', `Groq error: ${response.status}`);
+            sendToRenderer('new-response', `Error calling Groq (${modelToUse}): HTTP ${response.status}`);
             return;
         }
 
@@ -493,14 +550,16 @@ async function sendToGroq(transcription) {
             error: error.message,
             stack: error.stack,
         });
+        groqConversationHistory.pop();
         sendToRenderer('update-status', 'Groq error: ' + error.message);
+        sendToRenderer('new-response', `Error calling Groq: ${error.message}`);
     }
 }
 
 async function sendImageToGroq(base64Data, prompt) {
     const groqApiKey = getCachedGroqApiKey();
     const config = getCachedConfig();
-    const model = config.groqImageModel || 'qwen/qwen3.6-27b';
+    const model = config.groqImageModel || 'qwen/qwen3.8-27b';
 
     logTransportEvent('groq.image.request', {
         model,
