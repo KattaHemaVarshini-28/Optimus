@@ -164,9 +164,11 @@ function setupLiveSettings(getMainWindow) {
             .loadFile(path.join(__dirname, file))
             .then(() => {
                 if (!current.isDestroyed()) {
+                    current.setSkipTaskbar(true);
                     current.setAlwaysOnTop(true, 'screen-saver', 1);
                     if (process.platform === 'win32') {
                         current.showInactive();
+                        current.setSkipTaskbar(true);
                     } else {
                         current.show();
                         current.focus();

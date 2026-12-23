@@ -369,32 +369,29 @@ async function startCapture(screenshotIntervalSeconds = 5, imageQuality = 'mediu
         } else {
             // Windows - always request loopback audio from getDisplayMedia because
             // the setDisplayMediaRequestHandler unconditionally provides audio:'loopback'.
-            mediaStream = await navigator.mediaDevices.getDisplayMedia({
-                video: {
-                    frameRate: 1,
-                    width: { ideal: 1920 },
-                    height: { ideal: 1080 },
-                },
-                audio: {
-                    sampleRate: SAMPLE_RATE,
-                    channelCount: 1,
-                    echoCancellation: true,
-                    noiseSuppression: true,
-                    autoGainControl: true,
-                },
-            });
-
-            console.log('[AudioMode] Windows display media obtained (loopback audio track present)');
-
-            if (wantSystemAudio) {
-                setupWindowsLoopbackProcessing();
-                console.log('[AudioMode] Windows loopback audio processing ACTIVE - sending speaker audio');
-            } else {
-                console.log('[AudioMode] Windows loopback audio processing SKIPPED (mic_only) - track exists but is not sent');
+            try {
+                mediaStream = await navigator.mediaDevices.getDisplayMedia({
+                    video: {
+                        frameRate: 1,
+                        width: { ideal: 1920 },
+                        height: { ideal: 1080 },
+                    },
+                    audio: {
+                        sampleRate: SAMPLE_RATE,
+                        channelCount: 1,
+                        echoCancellation: true,
+                        noiseSuppression: true,
+                        autoGainControl: true,
+                    },
+                });
+                console.log('[AudioMode] Windows display media obtained');
+            } catch (dispErr) {
+                console.warn('Display media capture failed on Windows:', dispErr);
+                mediaStream = null;
             }
 
+            let micStream = null;
             if (wantMicAudio) {
-                let micStream = null;
                 try {
                     micStream = await navigator.mediaDevices.getUserMedia({
                         audio: {
@@ -407,17 +404,32 @@ async function startCapture(screenshotIntervalSeconds = 5, imageQuality = 'mediu
                         video: false,
                     });
                     console.log('[AudioMode] Windows microphone capture started');
-                    setupLinuxMicProcessing(micStream);
                 } catch (micError) {
                     console.warn('Failed to get microphone access on Windows:', micError);
                 }
             }
+
+            const hasSystemAudio = wantSystemAudio && mediaStream && mediaStream.getAudioTracks().length > 0;
+            const hasMicAudio = wantMicAudio && micStream && micStream.getAudioTracks().length > 0;
+
+            if (hasSystemAudio && hasMicAudio) {
+                setupMixedWindowsAudioProcessing(mediaStream, micStream);
+                console.log('[AudioMode] Mixed Windows speaker + microphone processing ACTIVE');
+            } else if (hasSystemAudio) {
+                setupWindowsLoopbackProcessing();
+                console.log('[AudioMode] Windows loopback audio processing ACTIVE - sending speaker audio');
+            } else if (hasMicAudio) {
+                setupLinuxMicProcessing(micStream);
+                console.log('[AudioMode] Windows microphone audio processing ACTIVE');
+            } else {
+                console.warn('[AudioMode] No active audio tracks found on Windows');
+            }
         }
 
         console.log('MediaStream obtained:', {
-            hasVideo: mediaStream.getVideoTracks().length > 0,
-            hasAudio: mediaStream.getAudioTracks().length > 0,
-            videoTrack: mediaStream.getVideoTracks()[0]?.getSettings(),
+            hasVideo: Boolean(mediaStream?.getVideoTracks().length),
+            hasAudio: Boolean(mediaStream?.getAudioTracks().length),
+            videoTrack: mediaStream?.getVideoTracks()[0]?.getSettings(),
             audioMode: audioMode,
         });
 
@@ -426,6 +438,50 @@ async function startCapture(screenshotIntervalSeconds = 5, imageQuality = 'mediu
         console.error('Error starting capture:', err);
         cheatingDaddy.setStatus('error');
     }
+}
+
+function connectSilentProcessor(ctx, processor) {
+    const muteGain = ctx.createGain();
+    muteGain.gain.value = 0;
+    processor.connect(muteGain);
+    muteGain.connect(ctx.destination);
+    if (ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+    }
+}
+
+function setupMixedWindowsAudioProcessing(systemStream, micStream) {
+    audioContext = new AudioContext({ sampleRate: SAMPLE_RATE });
+    const mixer = audioContext.createGain();
+    mixer.gain.value = 1.0;
+
+    const systemSource = audioContext.createMediaStreamSource(systemStream);
+    const micSource = audioContext.createMediaStreamSource(micStream);
+    systemSource.connect(mixer);
+    micSource.connect(mixer);
+
+    audioProcessor = audioContext.createScriptProcessor(BUFFER_SIZE, 1, 1);
+    let localBuffer = [];
+    const samplesPerChunk = SAMPLE_RATE * AUDIO_CHUNK_DURATION;
+
+    audioProcessor.onaudioprocess = async e => {
+        const inputData = e.inputBuffer.getChannelData(0);
+        localBuffer.push(...inputData);
+
+        while (localBuffer.length >= samplesPerChunk) {
+            const chunk = localBuffer.splice(0, samplesPerChunk);
+            const pcmData16 = convertFloat32ToInt16(chunk);
+            const base64Data = arrayBufferToBase64(pcmData16.buffer);
+
+            await ipcRenderer.invoke('send-mic-audio-content', {
+                data: base64Data,
+                mimeType: 'audio/pcm;rate=24000',
+            });
+        }
+    };
+
+    mixer.connect(audioProcessor);
+    connectSilentProcessor(audioContext, audioProcessor);
 }
 
 function setupLinuxMicProcessing(micStream) {
@@ -454,7 +510,7 @@ function setupLinuxMicProcessing(micStream) {
     };
 
     micSource.connect(micProcessor);
-    micProcessor.connect(micAudioContext.destination);
+    connectSilentProcessor(micAudioContext, micProcessor);
 
     micAudioProcessor = micProcessor;
 }
@@ -484,7 +540,7 @@ function setupLinuxSystemAudioProcessing() {
     };
 
     source.connect(audioProcessor);
-    audioProcessor.connect(audioContext.destination);
+    connectSilentProcessor(audioContext, audioProcessor);
 }
 
 function setupWindowsLoopbackProcessing() {
@@ -512,7 +568,7 @@ function setupWindowsLoopbackProcessing() {
     };
 
     source.connect(audioProcessor);
-    audioProcessor.connect(audioContext.destination);
+    connectSilentProcessor(audioContext, audioProcessor);
 }
 
 async function captureScreenshot(imageQuality = 'medium', isManual = false) {

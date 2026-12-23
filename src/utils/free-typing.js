@@ -45,7 +45,15 @@ function keyMap() {
         keys.push([`Shift+${key}`, { text: shifted }]);
     }
     keys.push(['Space', { text: ' ' }], ['Shift+Space', { text: ' ' }]);
-    keys.push(['Backspace', { erase: 'char' }], [process.platform === 'darwin' ? 'Alt+Backspace' : 'Ctrl+Backspace', { erase: 'word' }]);
+    for (let d = 0; d <= 9; d++) {
+        keys.push([`num${d}`, { text: String(d) }]);
+    }
+    keys.push(['numadd', { text: '+' }], ['numsub', { text: '-' }], ['nummult', { text: '*' }], ['numdiv', { text: '/' }], ['numdec', { text: '.' }]);
+    keys.push(
+        ['Backspace', { erase: 'char' }],
+        ['Delete', { erase: 'char' }],
+        [process.platform === 'darwin' ? 'Alt+Backspace' : 'Ctrl+Backspace', { erase: 'word' }]
+    );
     keys.push(['CommandOrControl+V', { paste: true }]);
     keys.push(['Enter', { stop: 'send' }], ['Escape', { stop: 'cancel' }]);
     return keys;

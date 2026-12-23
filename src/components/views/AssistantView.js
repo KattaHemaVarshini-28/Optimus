@@ -738,12 +738,22 @@ export class AssistantView extends LitElement {
         if (!this._freeTyping) return '';
         return html`<div class="free-typing-hint" role="status">
             <span class="free-typing-dot" aria-hidden="true"></span>
-            Typing here, your app keeps focus · <kbd>Enter</kbd> send · <kbd>${this.formatShortcut(this._freeTypingShortcut)}</kbd> stop
+            Typing silently · <kbd>Enter</kbd> send · <kbd>Esc</kbd> cancel
         </div>`;
+    }
+
+    handleTextInputPointerDown() {
+        if (!this._freeTyping && window.require) {
+            const { ipcRenderer } = window.require('electron');
+            ipcRenderer.send('start-free-typing');
+        }
     }
 
     async handleSendText() {
         const textInput = this.shadowRoot.querySelector('#textInput');
+        if (window.require && this._freeTyping) {
+            window.require('electron').ipcRenderer.send('stop-free-typing');
+        }
         if (textInput && textInput.value.trim()) {
             const message = textInput.value.trim();
             textInput.value = '';
@@ -1045,7 +1055,8 @@ export class AssistantView extends LitElement {
                     <input
                         type="text"
                         id="textInput"
-                        placeholder=${this._freeTyping ? 'Start typing…' : 'Type a message...'}
+                        placeholder=${this._freeTyping ? 'Start typing…' : 'Click to type or press Ctrl+Shift+Space...'}
+                        @pointerdown=${this.handleTextInputPointerDown}
                         @keydown=${this.handleTextKeydown}
                     />
                     ${this._freeTyping ? html`<svg class="free-typing-ring" aria-hidden="true"><rect></rect></svg>` : ''}

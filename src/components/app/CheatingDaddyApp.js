@@ -715,30 +715,6 @@ export class CheatingDaddyApp extends LitElement {
 
         if (window.require) {
             const { ipcRenderer } = window.require('electron');
-            const EDITABLE_SELECTOR =
-                'input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]), textarea, select, [contenteditable="true"]';
-            this._windowFocusable = false;
-            this._focusRevertTimer = null;
-
-            const getDeepActiveElement = () => {
-                let active = document.activeElement;
-                while (active && active.shadowRoot && active.shadowRoot.activeElement) {
-                    active = active.shadowRoot.activeElement;
-                }
-                return active;
-            };
-
-            const setWindowFocusable = (focusable, sync = false) => {
-                if (typeof process !== 'undefined' && process.platform !== 'win32') return;
-                clearTimeout(this._focusRevertTimer);
-                if (this._windowFocusable === focusable) return;
-                this._windowFocusable = focusable;
-                if (sync) {
-                    ipcRenderer.sendSync('set-window-focusable', focusable);
-                } else {
-                    ipcRenderer.send('set-window-focusable', focusable);
-                }
-            };
 
             this._onGlobalPointerDown = event => {
                 const path = event.composedPath ? event.composedPath() : [event.target];
@@ -746,44 +722,15 @@ export class CheatingDaddyApp extends LitElement {
                 if (!isLiveSettingsTrigger) {
                     ipcRenderer.send('live-settings-dismiss');
                 }
-                const editableTarget = path.find(el => el instanceof Element && el.matches(EDITABLE_SELECTOR));
-                if (editableTarget) {
-                    setWindowFocusable(true, true);
-                    requestAnimationFrame(() => {
-                        if (editableTarget.isConnected && getDeepActiveElement() !== editableTarget) {
-                            editableTarget.focus?.();
-                        }
-                    });
-                } else {
-                    const active = getDeepActiveElement();
-                    if (active && active.matches?.(EDITABLE_SELECTOR)) {
-                        active.blur?.();
+                if (this._isLiveMode()) {
+                    const isTextInput = path.some(el => el instanceof Element && el.id === 'textInput');
+                    if (!isTextInput) {
+                        ipcRenderer.send('stop-free-typing');
                     }
-                    setWindowFocusable(false, false);
                 }
-            };
-
-            this._onGlobalFocusIn = () => {
-                clearTimeout(this._focusRevertTimer);
-                const active = getDeepActiveElement();
-                if (active && active.matches?.(EDITABLE_SELECTOR)) {
-                    setWindowFocusable(true, true);
-                }
-            };
-
-            this._onGlobalFocusOut = () => {
-                clearTimeout(this._focusRevertTimer);
-                this._focusRevertTimer = setTimeout(() => {
-                    const active = getDeepActiveElement();
-                    if (!active || !active.matches?.(EDITABLE_SELECTOR)) {
-                        setWindowFocusable(false, false);
-                    }
-                }, 60);
             };
 
             window.addEventListener('pointerdown', this._onGlobalPointerDown, true);
-            window.addEventListener('focusin', this._onGlobalFocusIn, true);
-            window.addEventListener('focusout', this._onGlobalFocusOut, true);
 
             ipcRenderer.on('cloud-response', (_, response) => this.handleCloudResponse(response));
             ipcRenderer.on('cloud-billing-update', (_, billing) => {
@@ -820,15 +767,8 @@ export class CheatingDaddyApp extends LitElement {
     disconnectedCallback() {
         super.disconnectedCallback();
         this._stopTimer();
-        clearTimeout(this._focusRevertTimer);
         if (this._onGlobalPointerDown) {
             window.removeEventListener('pointerdown', this._onGlobalPointerDown, true);
-        }
-        if (this._onGlobalFocusIn) {
-            window.removeEventListener('focusin', this._onGlobalFocusIn, true);
-        }
-        if (this._onGlobalFocusOut) {
-            window.removeEventListener('focusout', this._onGlobalFocusOut, true);
         }
         if (window.require) {
             const { ipcRenderer } = window.require('electron');
@@ -877,8 +817,9 @@ export class CheatingDaddyApp extends LitElement {
 
     setStatus(text) {
         this.statusText = text;
-        if (text.includes('Ready') || text.includes('Listening') || text.includes('Error')) {
+        if (text.includes('Ready') || text.includes('Listening') || text.includes('Error') || text.includes('error')) {
             this._currentResponseIsComplete = true;
+            this._awaitingNewResponse = false;
         }
     }
 

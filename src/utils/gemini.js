@@ -43,9 +43,13 @@ let currentSystemPrompt = null;
 function formatSpeakerResults(results) {
     let text = '';
     for (const result of results) {
-        if (result.transcript && result.speakerId) {
-            const speakerLabel = result.speakerId === 1 ? 'Interviewer' : 'Candidate';
-            text += `[${speakerLabel}]: ${result.transcript}\n`;
+        if (result.transcript && result.transcript.trim()) {
+            if (result.speakerId) {
+                const speakerLabel = result.speakerId === 1 ? 'Interviewer' : 'Candidate';
+                text += `[${speakerLabel}]: ${result.transcript}\n`;
+            } else {
+                text += `${result.transcript} `;
+            }
         }
     }
     return text;
@@ -57,6 +61,7 @@ module.exports.formatSpeakerResults = formatSpeakerResults;
 let systemAudioProc = null;
 let messageBuffer = '';
 let groqRequestStartedForTurn = false;
+let groqTranscriptionTimer = null;
 
 // Cached GoogleGenAI instance for screen capture (avoids re-creation on every screenshot)
 let cachedGenAI = null;
@@ -277,7 +282,17 @@ function hasGroqKey() {
     return key && key.trim() != '';
 }
 
-function sendFinalTranscriptionToGroq() {
+function scheduleTranscriptionToGroq() {
+    if (!hasGroqKey()) return;
+    clearTimeout(groqTranscriptionTimer);
+    groqTranscriptionTimer = setTimeout(() => {
+        flushTranscriptionToGroq();
+    }, 750);
+}
+
+function flushTranscriptionToGroq() {
+    clearTimeout(groqTranscriptionTimer);
+    groqTranscriptionTimer = null;
     if (!hasGroqKey() || groqRequestStartedForTurn) {
         return;
     }
@@ -287,8 +302,11 @@ function sendFinalTranscriptionToGroq() {
         return;
     }
 
+    currentTranscription = '';
     groqRequestStartedForTurn = true;
-    sendToGroq(transcription);
+    Promise.resolve(sendToGroq(transcription)).finally(() => {
+        groqRequestStartedForTurn = false;
+    });
 }
 
 function trimConversationHistoryForGemma(history, maxChars = 42000) {
@@ -469,6 +487,7 @@ async function sendToGroq(transcription) {
 
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
+        let sseBuffer = '';
         let fullText = '';
         let isFirst = true;
         let finishReason = null;
@@ -479,32 +498,34 @@ async function sendToGroq(transcription) {
 
             const chunk = decoder.decode(value, { stream: true });
             logTransportEvent('groq.text.stream_chunk', { chunk });
-            const lines = chunk.split('\n').filter(line => line.trim() !== '');
+            sseBuffer += chunk;
+            const lines = sseBuffer.split(/\r?\n/);
+            sseBuffer = lines.pop() ?? '';
 
-            for (const line of lines) {
-                if (line.startsWith('data: ')) {
-                    const data = line.slice(6);
-                    if (data === '[DONE]') continue;
+            for (const rawLine of lines) {
+                const line = rawLine.trim();
+                if (!line.startsWith('data: ')) continue;
+                const data = line.slice(6).trim();
+                if (!data || data === '[DONE]') continue;
 
-                    try {
-                        const json = JSON.parse(data);
-                        logTransportEvent('groq.text.stream_event', json);
-                        finishReason = json.choices?.[0]?.finish_reason || finishReason;
-                        const token = json.choices?.[0]?.delta?.content || '';
-                        if (token) {
-                            fullText += token;
-                            const displayText = stripThinkingTags(fullText);
-                            if (displayText) {
-                                sendToRenderer(isFirst ? 'new-response' : 'update-response', displayText);
-                                isFirst = false;
-                            }
+                try {
+                    const json = JSON.parse(data);
+                    logTransportEvent('groq.text.stream_event', json);
+                    finishReason = json.choices?.[0]?.finish_reason || finishReason;
+                    const token = json.choices?.[0]?.delta?.content || '';
+                    if (token) {
+                        fullText += token;
+                        const displayText = stripThinkingTags(fullText);
+                        if (displayText) {
+                            sendToRenderer(isFirst ? 'new-response' : 'update-response', displayText);
+                            isFirst = false;
                         }
-                    } catch (parseError) {
-                        logTransportEvent('groq.text.stream_parse_error', {
-                            data,
-                            error: parseError.message,
-                        });
                     }
+                } catch (parseError) {
+                    logTransportEvent('groq.text.stream_parse_error', {
+                        data,
+                        error: parseError.message,
+                    });
                 }
             }
         }
@@ -618,6 +639,7 @@ async function sendImageToGroq(base64Data, prompt) {
 
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
+        let sseBuffer = '';
         let fullText = '';
         let isFirst = true;
         let finishReason = null;
@@ -628,13 +650,16 @@ async function sendImageToGroq(base64Data, prompt) {
 
             const chunk = decoder.decode(value, { stream: true });
             logTransportEvent('groq.image.stream_chunk', { chunk });
-            const lines = chunk.split('\n').filter(line => line.trim() !== '');
+            sseBuffer += chunk;
+            const lines = sseBuffer.split(/\r?\n/);
+            sseBuffer = lines.pop() ?? '';
 
-            for (const line of lines) {
+            for (const rawLine of lines) {
+                const line = rawLine.trim();
                 if (!line.startsWith('data: ')) continue;
 
-                const data = line.slice(6);
-                if (data === '[DONE]') continue;
+                const data = line.slice(6).trim();
+                if (!data || data === '[DONE]') continue;
 
                 try {
                     const json = JSON.parse(data);
@@ -823,7 +848,7 @@ async function initializeGeminiSession(apiKey, customPrompt = '', profile = 'int
                     }
 
                     if (message.serverContent?.inputTranscription) {
-                        sendFinalTranscriptionToGroq();
+                        scheduleTranscriptionToGroq();
                     }
 
                     if (!hasGroqKey() && message.serverContent?.outputTranscription?.text) {
@@ -833,8 +858,10 @@ async function initializeGeminiSession(apiKey, customPrompt = '', profile = 'int
                     }
 
                     if (message.serverContent?.generationComplete) {
-                        if (currentTranscription.trim() !== '') {
-                            if (!hasGroqKey() && messageBuffer.trim() !== '') {
+                        if (hasGroqKey()) {
+                            flushTranscriptionToGroq();
+                        } else if (currentTranscription.trim() !== '') {
+                            if (messageBuffer.trim() !== '') {
                                 saveConversationTurn(currentTranscription, messageBuffer);
                             }
                             currentTranscription = '';
@@ -843,6 +870,9 @@ async function initializeGeminiSession(apiKey, customPrompt = '', profile = 'int
                     }
 
                     if (message.serverContent?.turnComplete) {
+                        if (hasGroqKey()) {
+                            flushTranscriptionToGroq();
+                        }
                         currentTranscription = '';
                         messageBuffer = '';
                         groqRequestStartedForTurn = false;
@@ -1467,7 +1497,6 @@ function setupGeminiIpcHandlers(geminiSessionRef, cloudAuth, getMainWindow) {
             console.log('Sending text message:', text);
 
             if (hasGroqKey()) {
-                groqRequestStartedForTurn = true;
                 sendToGroq(text.trim());
                 return { success: true };
             }

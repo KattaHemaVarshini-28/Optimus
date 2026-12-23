@@ -66,14 +66,13 @@ function setWindowStealthFocusable(mainWindow, focusable) {
             if (mainWindow.isFocusable()) {
                 mainWindow.setFocusable(false);
             }
-            mainWindow.setAlwaysOnTop(true, 'screen-saver', 1);
         } else {
             if (!mainWindow.isFocusable()) {
                 mainWindow.setFocusable(true);
             }
-            mainWindow.focus();
-            mainWindow.setAlwaysOnTop(true, 'screen-saver', 1);
         }
+        mainWindow.setSkipTaskbar(true);
+        mainWindow.setAlwaysOnTop(true, 'screen-saver', 1);
     } catch (error) {
         console.warn('Error updating window focusability:', error.message);
     }
@@ -86,8 +85,9 @@ function showWindowSilently(mainWindow) {
     }
     setClickThrough(mainWindow, false);
     if (process.platform === 'win32') {
-        setWindowStealthFocusable(mainWindow, false);
+        setWindowStealthFocusable(mainWindow, !liveViewActive);
         mainWindow.showInactive();
+        mainWindow.setSkipTaskbar(true);
         mainWindow.setAlwaysOnTop(true, 'screen-saver', 1);
         mainWindow.moveTop();
     } else {
@@ -116,8 +116,9 @@ function createWindow(sendToRenderer, geminiSessionRef) {
         frame: false,
         transparent: true,
         hasShadow: false,
+        skipTaskbar: true,
         show: !shouldStartHidden,
-        focusable: process.platform !== 'win32',
+        focusable: true,
         alwaysOnTop: process.platform === 'win32',
         ...(process.platform === 'win32' ? { icon: path.join(__dirname, '../assets/logo.ico') } : {}),
         webPreferences: {
@@ -596,11 +597,10 @@ function setupWindowIpcHandlers(mainWindow, sendToRenderer, geminiSessionRef, in
             windowSizes.setMode(view === 'onboarding' ? 'onboarding' : isLiveMode ? 'live' : 'main');
 
             if (process.platform === 'win32') {
+                setWindowStealthFocusable(mainWindow, !isLiveMode);
                 mainWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+                mainWindow.setSkipTaskbar(true);
                 mainWindow.setAlwaysOnTop(true, 'screen-saver', 1);
-                if (isLiveMode) {
-                    setWindowStealthFocusable(mainWindow, false);
-                }
             } else {
                 mainWindow.setAlwaysOnTop(isLiveMode);
                 mainWindow.setVisibleOnAllWorkspaces(isLiveMode, { visibleOnFullScreen: isLiveMode });
@@ -613,18 +613,17 @@ function setupWindowIpcHandlers(mainWindow, sendToRenderer, geminiSessionRef, in
     };
     ipcMain.on('view-changed', onViewChanged);
 
-    const onSetFocusable = (event, focusable) => {
-        if (mainWindow.isDestroyed() || event.sender !== mainWindow.webContents || typeof focusable !== 'boolean') {
-            event.returnValue = false;
-            return;
-        }
-        if (!focusable && shortcutRecording) {
-            setRecording(false);
-        }
-        setWindowStealthFocusable(mainWindow, focusable);
-        event.returnValue = true;
+    const onStartFreeTyping = event => {
+        if (mainWindow.isDestroyed() || event.sender !== mainWindow.webContents || !liveViewActive || !mainWindow.isVisible()) return;
+        const effectiveKeybinds = { ...getDefaultKeybinds(), ...(storage.getKeybinds() || {}) };
+        freeTyping.start(effectiveKeybinds.freeTyping || 'Ctrl+Shift+Space');
     };
-    ipcMain.on('set-window-focusable', onSetFocusable);
+    const onStopFreeTyping = event => {
+        if (mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return;
+        freeTyping.release();
+    };
+    ipcMain.on('start-free-typing', onStartFreeTyping);
+    ipcMain.on('stop-free-typing', onStopFreeTyping);
 
     ipcMain.removeHandler('window-minimize');
     ipcMain.handle('window-minimize', () => {
@@ -697,7 +696,8 @@ function setupWindowIpcHandlers(mainWindow, sendToRenderer, geminiSessionRef, in
         ipcMain.removeListener('shortcut-recording', onShortcutRecording);
         ipcMain.removeHandler('shortcut-check');
         ipcMain.removeListener('view-changed', onViewChanged);
-        ipcMain.removeListener('set-window-focusable', onSetFocusable);
+        ipcMain.removeListener('start-free-typing', onStartFreeTyping);
+        ipcMain.removeListener('stop-free-typing', onStopFreeTyping);
         ipcMain.removeListener('window-drag-start', onDragStart);
         ipcMain.removeListener('window-drag-move', onDragMove);
         ipcMain.removeListener('window-drag-end', onDragEnd);
