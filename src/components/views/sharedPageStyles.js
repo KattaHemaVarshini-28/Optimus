@@ -18,7 +18,7 @@ export const unifiedPageStyles = css`
         overflow-y: auto;
         scrollbar-gutter: stable;
         padding: var(--space-lg);
-        background: var(--neutral-ffffff, #ffffff);
+        background: transparent;
     }
 
     .unified-wrap {

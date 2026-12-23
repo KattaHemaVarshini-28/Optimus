@@ -292,7 +292,7 @@ export const brandStyles = css`
         box-shadow: none;
     }
     .surface {
-        background: var(--neutral-ffffff, #ffffff);
+        background: var(--bg-surface-translucent, var(--neutral-ffffff, #ffffff));
         border: 1px solid var(--neutral-e2e2e8, #e2e2e8);
         border-radius: 18px;
         padding: 24px;
@@ -303,8 +303,8 @@ export const brandStyles = css`
         padding: 18px 24px;
         margin: -24px -24px 24px;
         border-bottom: 1px solid var(--neutral-e8e8ed, #e8e8ed);
-        background: linear-gradient(var(--neutral-ffffff, #ffffff), var(--neutral-f7f7f9, #f7f7f9));
-        box-shadow: inset 0 1px #fff;
+        background: transparent;
+        box-shadow: inset 0 1px rgba(255, 255, 255, 0.08);
         border-radius: 18px 18px 0 0;
     }
     .form-group {
@@ -445,12 +445,12 @@ export const brandStyles = css`
         text-shadow: none;
     }
     :host-context([data-theme='dark']) :is(.surface, button.session-card) {
-        background: #121215;
+        background: var(--bg-surface-translucent, #121215);
         border-color: #222227;
         box-shadow: 0 2px 6px #00000033;
     }
     :host-context([data-theme='dark']) .surface > .surface-title {
-        background: linear-gradient(#17171b, #141417);
+        background: transparent;
         border-color: #212126;
         box-shadow: inset 0 1px #ffffff06;
     }

@@ -192,7 +192,7 @@ export class MainView extends LitElement {
             border: 1px solid var(--neutral-e2e2e8, #e2e2e8);
             border-radius: 18px;
             overflow: hidden;
-            background: var(--neutral-ffffff, #ffffff);
+            background: var(--bg-surface-translucent, var(--neutral-ffffff, #ffffff));
             margin-bottom: 20px;
         }
         .config-summary {
@@ -201,8 +201,8 @@ export class MainView extends LitElement {
             justify-content: space-between;
             gap: 20px;
             padding: 18px 24px;
-            background: linear-gradient(var(--neutral-ffffff, #ffffff), var(--neutral-f7f7f9, #f7f7f9));
-            box-shadow: inset 0 1px #fff;
+            background: transparent;
+            box-shadow: inset 0 1px rgba(255, 255, 255, 0.08);
             list-style: none;
         }
         .config-summary::-webkit-details-marker {

@@ -93,12 +93,12 @@ export class AssistantView extends LitElement {
                 margin: 0.8em 0;
                 padding: 0.5em 1em;
                 border-left: 2px solid var(--border-strong);
-                background: var(--bg-surface);
+                background: var(--bg-surface-translucent, var(--bg-surface));
                 border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
             }
 
             .response-container code {
-                background: var(--bg-elevated);
+                background: var(--bg-elevated-translucent, var(--bg-elevated));
                 padding: 0.15em 0.4em;
                 border-radius: var(--radius-sm);
                 font-family: var(--font-mono);
@@ -106,7 +106,7 @@ export class AssistantView extends LitElement {
             }
 
             .response-container pre {
-                background: var(--bg-surface);
+                background: var(--bg-surface-translucent, var(--bg-surface));
                 border: 1px solid var(--border);
                 border-radius: var(--radius-md);
                 padding: var(--space-md);
@@ -538,6 +538,7 @@ export class AssistantView extends LitElement {
         _freeTyping: { state: true },
         _freeTypingShortcut: { state: true },
         _freeTypingError: { state: true },
+        _copied: { state: true },
     };
 
     constructor() {
@@ -553,6 +554,7 @@ export class AssistantView extends LitElement {
         this._freeTyping = false;
         this._freeTypingShortcut = '';
         this._freeTypingError = '';
+        this._copied = false;
     }
 
     getProfileNames() {
@@ -698,6 +700,7 @@ export class AssistantView extends LitElement {
         }
         this._freeTyping = false;
         clearTimeout(this._freeTypingErrorTimer);
+        clearTimeout(this._copyTimer);
     }
 
     /** Keys typed while focus-free typing is on arrive here from the main process. */
@@ -954,7 +957,22 @@ export class AssistantView extends LitElement {
         }
     }
 
+    async copyResponse() {
+        const sel = this.shadowRoot?.getSelection?.()?.toString?.() || window.getSelection?.()?.toString?.() || '';
+        const text = sel.trim() || this.getCurrentResponse();
+        if (!text) return;
+        try {
+            await navigator.clipboard.writeText(text);
+            this._copied = true;
+            clearTimeout(this._copyTimer);
+            this._copyTimer = setTimeout(() => (this._copied = false), 1500);
+        } catch (err) {
+            console.warn('Could not copy response:', err);
+        }
+    }
+
     render() {
+        const hasResponses = this.responses.length > 0;
         const hasMultipleResponses = this.responses.length > 1;
 
         return html`
@@ -967,33 +985,54 @@ export class AssistantView extends LitElement {
                     : ''
             }
             ${
-                hasMultipleResponses
+                hasResponses
                     ? html`
                           <div class="response-nav">
-                              <button
-                                  class="nav-btn"
-                                  @click=${this.navigateToPreviousResponse}
-                                  ?disabled=${this.currentResponseIndex <= 0}
-                                  title="Previous response"
-                              >
-                                  <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">
-                                      <path
-                                          d="M224,128a8,8,0,0,1-8,8H59.31l58.35,58.34a8,8,0,0,1-11.32,11.32l-72-72a8,8,0,0,1,0-11.32l72-72a8,8,0,0,1,11.32,11.32L59.31,120H216A8,8,0,0,1,224,128Z"
-                                      />
-                                  </svg>
-                              </button>
-                              <span class="response-counter">${this.currentResponseIndex + 1} of ${this.responses.length}</span>
-                              <button
-                                  class="nav-btn"
-                                  @click=${this.navigateToNextResponse}
-                                  ?disabled=${this.currentResponseIndex >= this.responses.length - 1}
-                                  title="Next response"
-                              >
-                                  <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">
-                                      <path
-                                          d="M221.66,133.66l-72,72a8,8,0,0,1-11.32-11.32L196.69,136H40a8,8,0,0,1,0-16H196.69L138.34,61.66a8,8,0,0,1,11.32-11.32l72,72A8,8,0,0,1,221.66,133.66Z"
-                                      />
-                                  </svg>
+                              ${
+                                  hasMultipleResponses
+                                      ? html`
+                                            <button
+                                                class="nav-btn"
+                                                @click=${this.navigateToPreviousResponse}
+                                                ?disabled=${this.currentResponseIndex <= 0}
+                                                title="Previous response"
+                                            >
+                                                <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">
+                                                    <path
+                                                        d="M224,128a8,8,0,0,1-8,8H59.31l58.35,58.34a8,8,0,0,1-11.32,11.32l-72-72a8,8,0,0,1,0-11.32l72-72a8,8,0,0,1,11.32,11.32L59.31,120H216A8,8,0,0,1,224,128Z"
+                                                    />
+                                                </svg>
+                                            </button>
+                                            <span class="response-counter">${this.currentResponseIndex + 1} of ${this.responses.length}</span>
+                                            <button
+                                                class="nav-btn"
+                                                @click=${this.navigateToNextResponse}
+                                                ?disabled=${this.currentResponseIndex >= this.responses.length - 1}
+                                                title="Next response"
+                                            >
+                                                <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">
+                                                    <path
+                                                        d="M221.66,133.66l-72,72a8,8,0,0,1-11.32-11.32L196.69,136H40a8,8,0,0,1,0-16H196.69L138.34,61.66a8,8,0,0,1,11.32-11.32l72,72A8,8,0,0,1,221.66,133.66Z"
+                                                    />
+                                                </svg>
+                                            </button>
+                                        `
+                                      : ''
+                              }
+                              <button class="nav-btn" @click=${this.copyResponse} title="Copy response (or selected text)" aria-label="Copy response">
+                                  ${
+                                      this._copied
+                                          ? html`<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">
+                                                <path
+                                                    d="M229.66,77.66l-128,128a8,8,0,0,1-11.32,0l-56-56a8,8,0,0,1,11.32-11.32L96,188.69,218.34,66.34a8,8,0,0,1,11.32,11.32Z"
+                                                />
+                                            </svg>`
+                                          : html`<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">
+                                                <path
+                                                    d="M216,32H88a8,8,0,0,0-8,8V80H40a8,8,0,0,0-8,8V216a8,8,0,0,0,8,8H168a8,8,0,0,0,8-8V176h40a8,8,0,0,0,8-8V40A8,8,0,0,0,216,32ZM160,208H48V96H160Zm48-48H176V88a8,8,0,0,0-8-8H96V48H208Z"
+                                                />
+                                            </svg>`
+                                  }
                               </button>
                           </div>
                       `

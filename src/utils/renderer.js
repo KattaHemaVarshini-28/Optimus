@@ -870,7 +870,9 @@ function handleShortcut(shortcutKey) {
 
     if (shortcutKey === 'ctrl+enter' || shortcutKey === 'cmd+enter') {
         if (currentView === 'main') {
-            cheatingDaddy.element().handleStart();
+            const app = cheatingDaddy.element();
+            if (app?._cloudHomeSelected) app.handleCloudStart();
+            else app?.handleStart();
         } else {
             cheatingDaddy.element().shadowRoot.querySelector('assistant-view')?.handleScreenAnswer();
         }
@@ -890,8 +892,15 @@ const appearance = {
     applyTransparency(value = 0.95) {
         const alpha = Number.isFinite(Number(value)) ? Math.max(0, Math.min(1, Number(value))) : 0.95;
         this.transparency = alpha;
-        const rgb = this.theme === 'dark' ? '11, 11, 12' : '255, 255, 255';
-        document.documentElement.style.setProperty('--bg-app', `rgba(${rgb}, ${alpha})`);
+        const isDark = this.theme === 'dark';
+        const rgb = isDark ? '11, 11, 12' : '255, 255, 255';
+        const surfaceRgb = isDark ? '18, 18, 21' : '255, 255, 255';
+        const elevatedRgb = isDark ? '24, 24, 27' : '245, 245, 248';
+        const rootStyle = document.documentElement.style;
+        rootStyle.setProperty('--bg-alpha', String(alpha));
+        rootStyle.setProperty('--bg-app', `rgba(${rgb}, ${alpha})`);
+        rootStyle.setProperty('--bg-surface-translucent', `rgba(${surfaceRgb}, ${alpha})`);
+        rootStyle.setProperty('--bg-elevated-translucent', `rgba(${elevatedRgb}, ${alpha})`);
     },
     async load() {
         try {
@@ -908,9 +917,19 @@ const appearance = {
 };
 
 ipcRenderer.on('live-appearance-changed', (_event, { key, value }) => {
-    if (key === 'theme') appearance.applyTheme(value);
-    if (key === 'backgroundTransparency') appearance.applyTransparency(value);
-    if (key === 'fontSize') document.documentElement.style.setProperty('--response-font-size', `${value}px`);
+    const customizeView = cheatingDaddyApp?.shadowRoot?.querySelector('customize-view');
+    if (key === 'theme') {
+        appearance.applyTheme(value);
+        if (customizeView) customizeView.theme = value === 'light' ? 'light' : 'dark';
+    }
+    if (key === 'backgroundTransparency') {
+        appearance.applyTransparency(value);
+        if (customizeView) customizeView.backgroundTransparency = Number(value);
+    }
+    if (key === 'fontSize') {
+        document.documentElement.style.setProperty('--response-font-size', `${value}px`);
+        if (customizeView) customizeView.fontSize = Number(value);
+    }
 });
 
 let cachedDashboardUrl = 'https://cheatingdaddy.com/dashboard';

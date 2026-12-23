@@ -13,8 +13,14 @@ app.on('child-process-gone', (_event, details) => {
     if (details.reason !== 'clean-exit') diagnostics.record('child_process_failure', { exitCode: details.exitCode }, true);
 });
 const { setupCloudAuthIpc } = require('./utils/cloud-auth');
-const { createWindow, updateGlobalShortcuts } = require('./utils/window');
-const { setupGeminiIpcHandlers, stopMacOSAudioCapture, sendToRenderer, invalidateCredentialsCache, invalidateConfigCache } = require('./utils/gemini');
+const { createWindow, updateGlobalShortcuts, showWindowSilently } = require('./utils/window');
+const {
+    setupGeminiIpcHandlers,
+    stopMacOSAudioCapture,
+    sendToRenderer,
+    invalidateCredentialsCache,
+    invalidateConfigCache,
+} = require('./utils/gemini');
 const storage = require('./storage');
 
 const geminiSessionRef = { current: null };
@@ -37,9 +43,7 @@ if (!gotTheLock) {
 } else {
     app.on('second-instance', () => {
         if (mainWindow && !mainWindow.isDestroyed()) {
-            if (mainWindow.isMinimized()) mainWindow.restore();
-            if (!mainWindow.isVisible()) mainWindow.show();
-            mainWindow.focus();
+            showWindowSilently(mainWindow);
         }
     });
 }

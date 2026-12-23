@@ -41,7 +41,7 @@ export class CheatingDaddyApp extends LitElement {
             /* ── Full app shell: top navigation and content ── */
 
             .app-shell {
-                background: var(--neutral-ffffff, #ffffff);
+                background: var(--bg-app);
                 display: flex;
                 flex-direction: column;
                 height: calc(100vh - 2px);
@@ -204,7 +204,7 @@ export class CheatingDaddyApp extends LitElement {
                 overflow: hidden;
                 display: flex;
                 flex-direction: column;
-                background: var(--neutral-ffffff, #ffffff);
+                background: transparent;
             }
 
             .app-shell.live {
@@ -419,11 +419,20 @@ export class CheatingDaddyApp extends LitElement {
                 gap: 20px;
                 padding: 8px 84px 0;
                 -webkit-app-region: no-drag;
-                background: var(--neutral-ffffff, #ffffff);
+                background: transparent;
                 flex-shrink: 0;
             }
+            .click-through-badge {
+                font-size: 11px;
+                font-family: var(--font-mono);
+                color: var(--accent);
+                border: 1px solid var(--border);
+                border-radius: 99px;
+                padding: 3px 9px;
+                white-space: nowrap;
+            }
             .app-shell.cloud-home {
-                background: var(--neutral-ffffff, #ffffff);
+                background: var(--bg-app);
             }
             .app-shell.cloud-home .top-navigation,
             .app-shell.cloud-home .content {
@@ -1425,6 +1434,7 @@ export class CheatingDaddyApp extends LitElement {
                     </div>
                 </nav>
                 <div class="window-controls">
+                    ${this._isClickThrough ? html`<span class="click-through-badge">[Click-through · Ctrl+M]</span>` : ''}
                     ${this._renderAutoUpdateControl()}
                     <button class="icon-button window-close" @click=${() => this.handleClose()} title="Close" aria-label="Close">
                         <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">
@@ -1504,7 +1514,7 @@ export class CheatingDaddyApp extends LitElement {
                               : ''
                     }
                     <span class="live-bar-text">${this.getElapsedTime()}</span>
-                    ${this._isClickThrough ? html`<span class="live-bar-text">[click through]</span>` : ''}
+                    ${this._isClickThrough ? html`<span class="click-through-badge">[Click-through · Ctrl+M]</span>` : ''}
                     <button
                         class="live-bar-back"
                         title="Shortcuts"

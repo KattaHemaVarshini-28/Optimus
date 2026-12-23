@@ -8,6 +8,25 @@ const freeTyping = require('./free-typing');
 let mouseEventsIgnored = false;
 let shortcutRecording = false;
 let liveViewActive = false;
+let clickThroughShortcutRegistered = false;
+
+function setClickThrough(mainWindow, ignored) {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    mouseEventsIgnored = Boolean(ignored);
+    if (mouseEventsIgnored) {
+        mainWindow.setIgnoreMouseEvents(true, { forward: true });
+        console.log('Mouse events ignored');
+    } else {
+        mainWindow.setIgnoreMouseEvents(false);
+        if (process.platform === 'win32') {
+            mainWindow.setAlwaysOnTop(true, 'screen-saver', 1);
+        }
+        console.log('Mouse events enabled');
+    }
+    if (!mainWindow.webContents.isDestroyed()) {
+        mainWindow.webContents.send('click-through-toggled', mouseEventsIgnored);
+    }
+}
 
 function getMoveIncrement(mainWindow) {
     try {
@@ -65,6 +84,7 @@ function showWindowSilently(mainWindow) {
     if (mainWindow.isMinimized()) {
         mainWindow.restore();
     }
+    setClickThrough(mainWindow, false);
     if (process.platform === 'win32') {
         setWindowStealthFocusable(mainWindow, false);
         mainWindow.showInactive();
@@ -201,9 +221,17 @@ function createWindow(sendToRenderer, geminiSessionRef) {
             if (mainWindow && !mainWindow.isDestroyed()) {
                 freeTyping.release();
                 cancelScreenshot();
+                setClickThrough(mainWindow, false);
                 setWindowStealthFocusable(mainWindow, false);
                 mainWindow.hide();
             }
+            return;
+        }
+
+        // Fallback toggle click-through if globalShortcut registration collided
+        if (modKey && !input.shift && !input.alt && input.key.toLowerCase() === 'm' && !clickThroughShortcutRegistered) {
+            event.preventDefault();
+            setClickThrough(mainWindow, !mouseEventsIgnored);
             return;
         }
 
@@ -352,23 +380,14 @@ function updateGlobalShortcuts(keybinds, mainWindow, sendToRenderer, geminiSessi
     }
 
     // Register toggle click-through shortcut
+    clickThroughShortcutRegistered = false;
     if (effectiveKeybinds.toggleClickThrough) {
         try {
-            globalShortcut.register(effectiveKeybinds.toggleClickThrough, () => {
+            clickThroughShortcutRegistered = globalShortcut.register(effectiveKeybinds.toggleClickThrough, () => {
                 if (!isAlive()) return;
-                mouseEventsIgnored = !mouseEventsIgnored;
-                if (mouseEventsIgnored) {
-                    mainWindow.setIgnoreMouseEvents(true, { forward: true });
-                    console.log('Mouse events ignored');
-                } else {
-                    mainWindow.setIgnoreMouseEvents(false);
-                    console.log('Mouse events enabled');
-                }
-                if (!mainWindow.webContents.isDestroyed()) {
-                    mainWindow.webContents.send('click-through-toggled', mouseEventsIgnored);
-                }
+                setClickThrough(mainWindow, !mouseEventsIgnored);
             });
-            console.log(`Registered toggleClickThrough: ${effectiveKeybinds.toggleClickThrough}`);
+            console.log(`Registered toggleClickThrough (${effectiveKeybinds.toggleClickThrough}): success=${clickThroughShortcutRegistered}`);
         } catch (error) {
             console.error(`Failed to register toggleClickThrough (${effectiveKeybinds.toggleClickThrough}):`, error);
         }
@@ -475,6 +494,7 @@ function updateGlobalShortcuts(keybinds, mainWindow, sendToRenderer, geminiSessi
                 if (mainWindow && !mainWindow.isDestroyed()) {
                     freeTyping.release();
                     cancelScreenshot();
+                    setClickThrough(mainWindow, false);
                     setWindowStealthFocusable(mainWindow, false);
                     mainWindow.hide();
                 }
@@ -587,7 +607,7 @@ function setupWindowIpcHandlers(mainWindow, sendToRenderer, geminiSessionRef, in
             }
 
             if (!isLiveMode) {
-                mainWindow.setIgnoreMouseEvents(false);
+                setClickThrough(mainWindow, false);
             }
         }
     };
@@ -597,6 +617,9 @@ function setupWindowIpcHandlers(mainWindow, sendToRenderer, geminiSessionRef, in
         if (mainWindow.isDestroyed() || event.sender !== mainWindow.webContents || typeof focusable !== 'boolean') {
             event.returnValue = false;
             return;
+        }
+        if (!focusable && shortcutRecording) {
+            setRecording(false);
         }
         setWindowStealthFocusable(mainWindow, focusable);
         event.returnValue = true;
@@ -687,4 +710,6 @@ module.exports = {
     getDefaultKeybinds,
     updateGlobalShortcuts,
     setupWindowIpcHandlers,
+    showWindowSilently,
+    setClickThrough,
 };
