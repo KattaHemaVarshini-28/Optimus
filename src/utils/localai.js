@@ -613,16 +613,17 @@ async function sendLocalImage(base64Data, prompt) {
 
     try {
         sendToRenderer('update-status', 'Analyzing image locally...');
-        const messages = [
-            { role: 'system', content: currentSystemPrompt || 'You are a helpful assistant.' },
-            userMessage,
-        ];
+        const messages = [{ role: 'system', content: currentSystemPrompt || 'You are a helpful assistant.' }, userMessage];
 
         let isFirst = true;
-        const fullText = await requestLlama(messages, text => {
-            sendToRenderer(isFirst ? 'new-response' : 'update-response', text);
-            isFirst = false;
-        }, 512);
+        const fullText = await requestLlama(
+            messages,
+            text => {
+                sendToRenderer(isFirst ? 'new-response' : 'update-response', text);
+                isFirst = false;
+            },
+            512
+        );
 
         if (fullText.trim()) {
             localConversationHistory.push({ role: 'user', content: '[Screen analysis]' });
@@ -640,10 +641,19 @@ async function sendLocalImage(base64Data, prompt) {
     }
 }
 
+function clearLocalAudioBuffer() {
+    isSpeaking = false;
+    speechBuffers = [];
+    silenceFrameCount = 0;
+    speechFrameCount = 0;
+    resampleRemainder = Buffer.alloc(0);
+}
+
 module.exports = {
     initializeLocalSession,
     cancelLocalInitialization,
     processLocalAudio,
+    clearLocalAudioBuffer,
     closeLocalSession,
     isLocalSessionActive,
     sendLocalText,

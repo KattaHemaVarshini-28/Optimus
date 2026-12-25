@@ -15,6 +15,7 @@ let hiddenVideo = null;
 let offscreenCanvas = null;
 let offscreenContext = null;
 let currentImageQuality = 'medium'; // Store current image quality for manual screenshots
+let voiceListeningEnabled = true;
 
 const isLinux = process.platform === 'linux';
 const isMacOS = process.platform === 'darwin';
@@ -193,6 +194,7 @@ async function initializeCloud(profile = 'interview', details = null) {
 
 async function startCloudCapture() {
     cloudCapture = true;
+    voiceListeningEnabled = true;
     const prefs = await storage.getPreferences();
     const mode = prefs.audioMode || 'speaker_only';
     try {
@@ -243,6 +245,7 @@ ipcRenderer.on('update-status', (event, status) => {
 
 async function startCapture(screenshotIntervalSeconds = 5, imageQuality = 'medium') {
     currentImageQuality = imageQuality;
+    voiceListeningEnabled = true;
 
     await loadPreferencesCache();
     const audioMode = preferencesCache.audioMode || 'speaker_only';
@@ -465,6 +468,10 @@ function setupMixedWindowsAudioProcessing(systemStream, micStream) {
     const samplesPerChunk = SAMPLE_RATE * AUDIO_CHUNK_DURATION;
 
     audioProcessor.onaudioprocess = async e => {
+        if (!voiceListeningEnabled) {
+            localBuffer = [];
+            return;
+        }
         const inputData = e.inputBuffer.getChannelData(0);
         localBuffer.push(...inputData);
 
@@ -494,6 +501,10 @@ function setupLinuxMicProcessing(micStream) {
     const samplesPerChunk = SAMPLE_RATE * AUDIO_CHUNK_DURATION;
 
     micProcessor.onaudioprocess = async e => {
+        if (!voiceListeningEnabled) {
+            audioBuffer = [];
+            return;
+        }
         const inputData = e.inputBuffer.getChannelData(0);
         audioBuffer.push(...inputData);
 
@@ -524,6 +535,10 @@ function setupLinuxSystemAudioProcessing() {
     const samplesPerChunk = SAMPLE_RATE * AUDIO_CHUNK_DURATION;
 
     audioProcessor.onaudioprocess = async e => {
+        if (!voiceListeningEnabled) {
+            audioBuffer = [];
+            return;
+        }
         const inputData = e.inputBuffer.getChannelData(0);
         audioBuffer.push(...inputData);
 
@@ -552,6 +567,10 @@ function setupWindowsLoopbackProcessing() {
     const samplesPerChunk = SAMPLE_RATE * AUDIO_CHUNK_DURATION;
 
     audioProcessor.onaudioprocess = async e => {
+        if (!voiceListeningEnabled) {
+            audioBuffer = [];
+            return;
+        }
         const inputData = e.inputBuffer.getChannelData(0);
         audioBuffer.push(...inputData);
 
@@ -1029,6 +1048,16 @@ const promo = {
     viewed: id => ipcRenderer.send('promo:viewed', id),
 };
 
+async function setVoiceListening(enabled) {
+    voiceListeningEnabled = Boolean(enabled);
+    try {
+        return await ipcRenderer.invoke('set-voice-listening', voiceListeningEnabled);
+    } catch (error) {
+        console.error('Error setting voice listening:', error);
+        return { success: false, error: error.message };
+    }
+}
+
 const cheatingDaddy = {
     auth,
     reports,
@@ -1050,6 +1079,7 @@ const cheatingDaddy = {
     cancelLocalInitialization,
     startCapture,
     stopCapture,
+    setVoiceListening,
     sendTextMessage,
     handleShortcut,
     storage,

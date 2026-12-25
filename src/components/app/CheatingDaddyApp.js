@@ -58,14 +58,11 @@ export class CheatingDaddyApp extends LitElement {
             }
 
             .window-controls {
-                position: absolute;
-                right: 12px;
-                top: 8px;
-                bottom: 0;
                 display: flex;
                 align-items: center;
                 gap: 8px;
                 z-index: 20;
+                flex-shrink: 0;
                 -webkit-app-region: no-drag;
             }
 
@@ -416,10 +413,44 @@ export class CheatingDaddyApp extends LitElement {
                 z-index: 20;
                 display: flex;
                 align-items: center;
-                gap: 20px;
-                padding: 8px 84px 0;
+                justify-content: space-between;
+                gap: 12px;
+                padding: 8px 16px 0;
                 -webkit-app-region: no-drag;
                 background: transparent;
+                flex-shrink: 0;
+            }
+            .voice-toggle-btn {
+                display: inline-flex;
+                align-items: center;
+                gap: 5px;
+                padding: 4px 10px;
+                border-radius: 99px;
+                border: 1px solid var(--border);
+                background: transparent;
+                color: var(--text-muted);
+                font-size: 11px;
+                font-family: var(--font-mono);
+                cursor: pointer;
+                white-space: nowrap;
+                transition:
+                    border-color var(--transition),
+                    color var(--transition),
+                    background var(--transition);
+            }
+            .voice-toggle-btn.active {
+                color: var(--success, #22c55e);
+                border-color: color-mix(in srgb, var(--success, #22c55e) 45%, var(--border));
+                background: color-mix(in srgb, var(--success, #22c55e) 12%, transparent);
+            }
+            .voice-toggle-btn.muted {
+                color: var(--warning, #eab308);
+                border-color: color-mix(in srgb, var(--warning, #eab308) 45%, var(--border));
+                background: color-mix(in srgb, var(--warning, #eab308) 10%, transparent);
+            }
+            .voice-toggle-btn svg {
+                width: 12px;
+                height: 12px;
                 flex-shrink: 0;
             }
             .click-through-badge {
@@ -528,8 +559,8 @@ export class CheatingDaddyApp extends LitElement {
             }
             @media (max-width: 760px) {
                 .top-navigation {
-                    padding: 8px 84px 0;
-                    gap: 10px;
+                    padding: 8px 12px 0;
+                    gap: 8px;
                 }
             }
         `,
@@ -655,6 +686,7 @@ export class CheatingDaddyApp extends LitElement {
         _liveBilling: { state: true },
         _liveBillingWarning: { state: true },
         _sessionEndedInfo: { state: true },
+        _voiceListening: { state: true },
     };
 
     constructor() {
@@ -685,6 +717,7 @@ export class CheatingDaddyApp extends LitElement {
         this._liveBilling = null;
         this._liveBillingWarning = null;
         this._sessionEndedInfo = null;
+        this._voiceListening = true;
         this._dashboardUrl = DEFAULT_DASHBOARD_URL;
 
         this._loadFromStorage();
@@ -885,6 +918,7 @@ export class CheatingDaddyApp extends LitElement {
             this._liveBilling = null;
             this._liveBillingWarning = null;
             this._sessionEndedInfo = null;
+            this._voiceListening = true;
             this._stopTimer();
             this.currentView = 'main';
         } else {
@@ -1021,6 +1055,12 @@ export class CheatingDaddyApp extends LitElement {
         </dialog>`;
     }
 
+    async _toggleVoiceListening() {
+        const next = !this._voiceListening;
+        this._voiceListening = next;
+        await window.cheatingDaddy.setVoiceListening(next);
+    }
+
     async handleCloudStart() {
         const permissions = this.renderRoot.querySelector('permission-gate');
         if (permissions) {
@@ -1038,6 +1078,7 @@ export class CheatingDaddyApp extends LitElement {
         await cheatingDaddy.initializeCloud(this.selectedProfile, details);
         this.responses = [];
         this.currentResponseIndex = -1;
+        this._voiceListening = true;
         await cheatingDaddy.startCloudCapture();
         this.startTime = Date.now();
         this.sessionActive = true;
@@ -1102,6 +1143,7 @@ export class CheatingDaddyApp extends LitElement {
             }
         }
 
+        this._voiceListening = true;
         cheatingDaddy.startCapture(this.selectedScreenshotInterval, this.selectedImageQuality);
         this.responses = [];
         this.currentResponseIndex = -1;
@@ -1456,6 +1498,28 @@ export class CheatingDaddyApp extends LitElement {
                     }
                     <span class="live-bar-text">${this.getElapsedTime()}</span>
                     ${this._isClickThrough ? html`<span class="click-through-badge">[Click-through · Ctrl+M]</span>` : ''}
+                    <button
+                        class="voice-toggle-btn ${this._voiceListening ? 'active' : 'muted'}"
+                        type="button"
+                        aria-pressed=${this._voiceListening ? 'true' : 'false'}
+                        title=${this._voiceListening ? 'Voice listening & reply ON (click to turn OFF)' : 'Voice listening & reply OFF (click to turn ON)'}
+                        @click=${() => this._toggleVoiceListening()}
+                    >
+                        ${
+                            this._voiceListening
+                                ? html`<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">
+                                      <path
+                                          d="M128,176a48.05,48.05,0,0,0,48-48V64a48,48,0,0,0-96,0v64A48.05,48.05,0,0,0,128,176ZM96,64a32,32,0,0,1,64,0v64a32,32,0,0,1-64,0Zm40,143.6V232a8,8,0,0,1-16,0V207.6A80.11,80.11,0,0,1,48,128a8,8,0,0,1,16,0,64,64,0,0,0,128,0,8,8,0,0,1,16,0A80.11,80.11,0,0,1,136,207.6Z"
+                                      />
+                                  </svg>`
+                                : html`<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">
+                                      <path
+                                          d="M213.92,210.62l-160-176A8,8,0,1,0,42.08,45.38L80,87.09V128a48,48,0,0,0,73.17,40.82l11.61,12.77A64.08,64.08,0,0,1,64,128a8,8,0,0,0-16,0,80.11,80.11,0,0,0,72,79.6V232a8,8,0,0,0,16,0V207.6a79.56,79.56,0,0,0,39.77-14l26.31,28.94a8,8,0,0,0,11.84-10.76ZM128,160a32,32,0,0,1-32-32V104.69l45.28,49.81A31.78,31.78,0,0,1,128,160Zm-28.48-96a32,32,0,0,1,60.48,0v52.34a8,8,0,0,0,16,0V64a48,48,0,0,0-90.89-21.74,8,8,0,0,0,14.41,7.06ZM192,128a63.57,63.57,0,0,1-4.88,24.51,8,8,0,1,0,14.77,6.14A79.48,79.48,0,0,0,208,128a8,8,0,0,0-16,0Z"
+                                      />
+                                  </svg>`
+                        }
+                        <span>${this._voiceListening ? 'Listen: ON' : 'Listen: OFF'}</span>
+                    </button>
                     <button
                         class="live-bar-back"
                         title="Shortcuts"

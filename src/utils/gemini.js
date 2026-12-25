@@ -62,6 +62,27 @@ let systemAudioProc = null;
 let messageBuffer = '';
 let groqRequestStartedForTurn = false;
 let groqTranscriptionTimer = null;
+let voiceListeningEnabled = true;
+
+function setVoiceListeningEnabled(enabled) {
+    voiceListeningEnabled = Boolean(enabled);
+    if (!voiceListeningEnabled) {
+        clearTimeout(groqTranscriptionTimer);
+        groqTranscriptionTimer = null;
+        currentTranscription = '';
+        messageBuffer = '';
+        groqRequestStartedForTurn = false;
+        if (currentProviderMode === 'local') {
+            try {
+                getLocalAi().clearLocalAudioBuffer?.();
+            } catch {}
+        }
+        sendToRenderer('update-status', 'Voice off (manual only)');
+    } else {
+        sendToRenderer('update-status', 'Listening...');
+    }
+    return voiceListeningEnabled;
+}
 
 // Cached GoogleGenAI instance for screen capture (avoids re-creation on every screenshot)
 let cachedGenAI = null;
@@ -838,6 +859,15 @@ async function initializeGeminiSession(apiKey, customPrompt = '', profile = 'int
                     logTransportEvent('gemini.live.message', message);
 
                     // Handle input transcription (what was spoken)
+                    if (!voiceListeningEnabled) {
+                        if (message.serverContent?.turnComplete) {
+                            currentTranscription = '';
+                            messageBuffer = '';
+                            groqRequestStartedForTurn = false;
+                        }
+                        return;
+                    }
+
                     if (message.serverContent?.inputTranscription?.results) {
                         currentTranscription += formatSpeakerResults(message.serverContent.inputTranscription.results);
                     } else if (message.serverContent?.inputTranscription?.text) {
@@ -1106,6 +1136,8 @@ async function startMacOSAudioCapture(geminiSessionRef) {
             const chunk = audioBuffer.slice(0, CHUNK_SIZE);
             audioBuffer = audioBuffer.slice(CHUNK_SIZE);
 
+            if (!voiceListeningEnabled) continue;
+
             const monoChunk = CHANNELS === 2 ? convertStereoToMono(chunk) : chunk;
 
             if (currentProviderMode === 'cloud') {
@@ -1293,7 +1325,16 @@ function setupGeminiIpcHandlers(geminiSessionRef, cloudAuth, getMainWindow) {
         }
     });
 
+    ipcMain.handle('set-voice-listening', async (_event, enabled) => {
+        return { success: true, enabled: setVoiceListeningEnabled(enabled) };
+    });
+
+    ipcMain.handle('get-voice-listening', async () => {
+        return { success: true, enabled: voiceListeningEnabled };
+    });
+
     ipcMain.handle('initialize-cloud', async (event, profile, audioMode, context = '', details = null) => {
+        voiceListeningEnabled = true;
         const win = getMainWindow?.();
         const expected = require('node:url').pathToFileURL(require('node:path').join(__dirname, '../index.html')).href;
         if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame || event.senderFrame.url !== expected) {
@@ -1327,6 +1368,7 @@ function setupGeminiIpcHandlers(geminiSessionRef, cloudAuth, getMainWindow) {
     });
 
     ipcMain.handle('initialize-gemini', async (event, apiKey, customPrompt, profile = 'interview', language = 'en-US') => {
+        voiceListeningEnabled = true;
         currentProviderMode = 'byok';
         const session = await initializeGeminiSession(apiKey, customPrompt, profile, language);
         if (session) {
@@ -1337,6 +1379,7 @@ function setupGeminiIpcHandlers(geminiSessionRef, cloudAuth, getMainWindow) {
     });
 
     ipcMain.handle('initialize-local', async (event, localLlmModel, whisperModel, profile, customPrompt) => {
+        voiceListeningEnabled = true;
         analytics.capture('local_session_start_requested');
         currentProviderMode = 'local';
         const success = await getLocalAi().initializeLocalSession(localLlmModel, whisperModel, profile, customPrompt);
@@ -1356,6 +1399,9 @@ function setupGeminiIpcHandlers(geminiSessionRef, cloudAuth, getMainWindow) {
     });
 
     ipcMain.handle('send-audio-content', async (event, { data, mimeType }) => {
+        if (!voiceListeningEnabled) {
+            return { success: true, paused: true };
+        }
         if (currentProviderMode === 'cloud') {
             try {
                 const pcmBuffer = Buffer.from(data, 'base64');
@@ -1391,6 +1437,9 @@ function setupGeminiIpcHandlers(geminiSessionRef, cloudAuth, getMainWindow) {
 
     // Handle microphone audio on a separate channel
     ipcMain.handle('send-mic-audio-content', async (event, { data, mimeType }) => {
+        if (!voiceListeningEnabled) {
+            return { success: true, paused: true };
+        }
         if (currentProviderMode === 'cloud') {
             try {
                 const pcmBuffer = Buffer.from(data, 'base64');
