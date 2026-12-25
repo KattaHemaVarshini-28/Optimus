@@ -1,4 +1,4 @@
-const { app, BrowserWindow, globalShortcut, ipcMain, screen } = require('electron');
+const { app, BrowserWindow, globalShortcut, ipcMain, screen, Menu, clipboard } = require('electron');
 const path = require('node:path');
 const storage = require('../storage');
 const { cancelScreenshot } = require('./screenshot-picker');
@@ -56,9 +56,10 @@ function moveWindow(mainWindow, dx, dy) {
     }
 }
 
-function setWindowStealthFocusable(mainWindow, focusable) {
+function setWindowStealthFocusable(mainWindow, focusable, focusNow = false) {
     if (process.platform !== 'win32' || !mainWindow || mainWindow.isDestroyed()) return;
     try {
+        mainWindow.setSkipTaskbar(true);
         if (!focusable) {
             if (mainWindow.isFocused()) {
                 mainWindow.blur();
@@ -69,6 +70,9 @@ function setWindowStealthFocusable(mainWindow, focusable) {
         } else {
             if (!mainWindow.isFocusable()) {
                 mainWindow.setFocusable(true);
+            }
+            if (focusNow) {
+                mainWindow.focus();
             }
         }
         mainWindow.setSkipTaskbar(true);
@@ -613,6 +617,55 @@ function setupWindowIpcHandlers(mainWindow, sendToRenderer, geminiSessionRef, in
     };
     ipcMain.on('view-changed', onViewChanged);
 
+    const onSetFocusable = (event, payload) => {
+        const focusable = typeof payload === 'boolean' ? payload : payload?.focusable;
+        const focusNow = typeof payload === 'object' && payload ? payload.focusNow === true : Boolean(focusable);
+        if (mainWindow.isDestroyed() || event.sender !== mainWindow.webContents || typeof focusable !== 'boolean') {
+            event.returnValue = false;
+            return;
+        }
+        if (!focusable && shortcutRecording) {
+            setRecording(false);
+        }
+        setWindowStealthFocusable(mainWindow, focusable, focusNow);
+        event.returnValue = true;
+    };
+    ipcMain.on('set-window-focusable', onSetFocusable);
+
+    ipcMain.removeHandler('clipboard-read-text');
+    ipcMain.handle('clipboard-read-text', () => clipboard.readText());
+
+    const onContextMenu = (_event, params) => {
+        if (mainWindow.isDestroyed()) return;
+        const template = [];
+        if (params.isEditable) {
+            template.push(
+                { role: 'cut', enabled: params.editFlags.canCut },
+                { role: 'copy', enabled: params.editFlags.canCopy },
+                {
+                    label: 'Paste',
+                    enabled: Boolean(clipboard.readText()),
+                    click: () => {
+                        if (mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return;
+                        if (mainWindow.isFocused()) {
+                            mainWindow.webContents.paste();
+                        } else {
+                            mainWindow.webContents.send('paste-clipboard-text', clipboard.readText());
+                        }
+                    },
+                },
+                { type: 'separator' },
+                { role: 'selectAll', enabled: params.editFlags.canSelectAll }
+            );
+        } else if (params.selectionText) {
+            template.push({ role: 'copy' });
+        }
+        if (template.length > 0) {
+            Menu.buildFromTemplate(template).popup({ window: mainWindow });
+        }
+    };
+    mainWindow.webContents.on('context-menu', onContextMenu);
+
     const onStartFreeTyping = event => {
         if (mainWindow.isDestroyed() || event.sender !== mainWindow.webContents || !liveViewActive || !mainWindow.isVisible()) return;
         const effectiveKeybinds = { ...getDefaultKeybinds(), ...(storage.getKeybinds() || {}) };
@@ -695,9 +748,14 @@ function setupWindowIpcHandlers(mainWindow, sendToRenderer, geminiSessionRef, in
         globalShortcut.unregisterAll();
         ipcMain.removeListener('shortcut-recording', onShortcutRecording);
         ipcMain.removeHandler('shortcut-check');
+        ipcMain.removeHandler('clipboard-read-text');
         ipcMain.removeListener('view-changed', onViewChanged);
+        ipcMain.removeListener('set-window-focusable', onSetFocusable);
         ipcMain.removeListener('start-free-typing', onStartFreeTyping);
         ipcMain.removeListener('stop-free-typing', onStopFreeTyping);
+        if (!mainWindow.webContents.isDestroyed()) {
+            mainWindow.webContents.removeListener('context-menu', onContextMenu);
+        }
         ipcMain.removeListener('window-drag-start', onDragStart);
         ipcMain.removeListener('window-drag-move', onDragMove);
         ipcMain.removeListener('window-drag-end', onDragEnd);

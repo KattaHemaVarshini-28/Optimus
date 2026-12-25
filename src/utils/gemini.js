@@ -79,7 +79,12 @@ function setVoiceListeningEnabled(enabled) {
         }
         sendToRenderer('update-status', 'Voice off (manual only)');
     } else {
-        sendToRenderer('update-status', 'Listening...');
+        if (currentProviderMode === 'byok' && !global.geminiSessionRef?.current && sessionParams && !isInitializingSession && !isUserClosing) {
+            reconnectAttempts = 0;
+            attemptReconnect();
+        } else {
+            sendToRenderer('update-status', 'Listening...');
+        }
     }
     return voiceListeningEnabled;
 }
@@ -147,6 +152,8 @@ const GROQ_EMPTY_RESPONSE_MESSAGE =
 let isUserClosing = false;
 let sessionParams = null;
 let reconnectAttempts = 0;
+let reconnectTimer = null;
+let currentSessionGeneration = 0;
 const MAX_RECONNECT_ATTEMPTS = 3;
 const RECONNECT_DELAY = 2000;
 
@@ -430,6 +437,7 @@ async function callGroqChatCompletion(groqApiKey, model, messages, disableThinki
             Authorization: `Bearer ${groqApiKey}`,
             'Content-Type': 'application/json',
         },
+        signal: AbortSignal.timeout(45000),
         body: JSON.stringify({
             model,
             messages,
@@ -616,6 +624,7 @@ async function sendImageToGroq(base64Data, prompt) {
                 Authorization: `Bearer ${groqApiKey}`,
                 'Content-Type': 'application/json',
             },
+            signal: AbortSignal.timeout(45000),
             body: JSON.stringify({
                 model,
                 messages: [
@@ -931,6 +940,14 @@ async function initializeGeminiSession(apiKey, customPrompt = '', profile = 'int
                         return;
                     }
 
+                    if (!voiceListeningEnabled) {
+                        if (global.geminiSessionRef) {
+                            global.geminiSessionRef.current = null;
+                        }
+                        sendToRenderer('update-status', 'Voice off (manual only)');
+                        return;
+                    }
+
                     const reasonLower = (e.reason || '').toLowerCase();
                     const isPermanentError =
                         reasonLower.includes('quota') ||
@@ -994,6 +1011,8 @@ async function initializeGeminiSession(apiKey, customPrompt = '', profile = 'int
 }
 
 async function attemptReconnect() {
+    if (isUserClosing || !sessionParams) return false;
+    const reconnectGen = currentSessionGeneration;
     reconnectAttempts++;
     console.log(`Reconnection attempt ${reconnectAttempts}/${MAX_RECONNECT_ATTEMPTS}`);
 
@@ -1004,8 +1023,16 @@ async function attemptReconnect() {
 
     sendToRenderer('update-status', `Reconnecting... (${reconnectAttempts}/${MAX_RECONNECT_ATTEMPTS})`);
 
-    // Wait before attempting
-    await new Promise(resolve => setTimeout(resolve, RECONNECT_DELAY));
+    // Wait before attempting (cancellable on session close)
+    await new Promise(resolve => {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = setTimeout(resolve, RECONNECT_DELAY);
+    });
+    reconnectTimer = null;
+
+    if (isUserClosing || !sessionParams || reconnectGen !== currentSessionGeneration) {
+        return false;
+    }
 
     try {
         const session = await initializeGeminiSession(
@@ -1015,6 +1042,13 @@ async function attemptReconnect() {
             sessionParams.language,
             true // isReconnect
         );
+
+        if (isUserClosing || !sessionParams || reconnectGen !== currentSessionGeneration) {
+            try {
+                await Promise.race([session?.close?.(), new Promise(r => setTimeout(r, 400))]);
+            } catch {}
+            return false;
+        }
 
         if (session && global.geminiSessionRef) {
             global.geminiSessionRef.current = session;
@@ -1369,6 +1403,10 @@ function setupGeminiIpcHandlers(geminiSessionRef, cloudAuth, getMainWindow) {
 
     ipcMain.handle('initialize-gemini', async (event, apiKey, customPrompt, profile = 'interview', language = 'en-US') => {
         voiceListeningEnabled = true;
+        isUserClosing = false;
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+        currentSessionGeneration++;
         currentProviderMode = 'byok';
         const session = await initializeGeminiSession(apiKey, customPrompt, profile, language);
         if (session) {
@@ -1591,10 +1629,20 @@ function setupGeminiIpcHandlers(geminiSessionRef, cloudAuth, getMainWindow) {
 
     ipcMain.handle('close-session', async event => {
         try {
+            isUserClosing = true;
+            sessionParams = null;
+            clearTimeout(reconnectTimer);
+            reconnectTimer = null;
+            clearTimeout(groqTranscriptionTimer);
+            groqTranscriptionTimer = null;
+            currentSessionGeneration++;
+            voiceListeningEnabled = true;
+            groqRequestStartedForTurn = false;
+            isInitializingSession = false;
             stopMacOSAudioCapture();
 
             if (currentProviderMode === 'cloud') {
-                await closeCloud();
+                await Promise.race([closeCloud().catch(() => {}), new Promise(r => setTimeout(r, 700))]);
                 currentProviderMode = 'byok';
                 closeTransportLog();
                 return { success: true };
@@ -1608,17 +1656,13 @@ function setupGeminiIpcHandlers(geminiSessionRef, cloudAuth, getMainWindow) {
                 return { success: true };
             }
 
-            // Set flag to prevent reconnection attempts
-            isUserClosing = true;
-            sessionParams = null;
-
-            // Cleanup session
-            if (geminiSessionRef.current) {
-                await geminiSessionRef.current.close();
-                geminiSessionRef.current = null;
-            } else {
-                closeTransportLog();
+            // Cleanup session with bounded timeout so a dead socket never hangs close-session
+            const activeSession = geminiSessionRef.current;
+            geminiSessionRef.current = null;
+            if (activeSession) {
+                await Promise.race([Promise.resolve(activeSession.close?.()).catch(() => {}), new Promise(r => setTimeout(r, 600))]);
             }
+            closeTransportLog();
 
             return { success: true };
         } catch (error) {

@@ -70,7 +70,7 @@ function press(action) {
         return;
     }
     if (action.paste) {
-        const text = clipboard.readText().replace(/\s+/g, ' ').slice(0, MAX_PASTE);
+        const text = clipboard.readText().replace(/\r?\n/g, ' ').slice(0, MAX_PASTE);
         if (text) notify({ type: 'input', text });
         return;
     }

@@ -100,9 +100,9 @@ app.on('before-quit', event => {
         event.preventDefault();
         diagnosticsFlushed = true;
         analytics.capture('app_quit');
-        void Promise.allSettled([diagnostics.flush(), analytics.shutdown()])
-            .catch(() => {})
-            .finally(() => app.quit());
+        const flushPromise = Promise.allSettled([diagnostics.flush(), analytics.shutdown()]).catch(() => {});
+        const timeout = new Promise(resolve => setTimeout(resolve, 900));
+        void Promise.race([flushPromise, timeout]).finally(() => app.exit(0));
     }
     stopMacOSAudioCapture();
     require('./utils/localai').closeLocalSession();

@@ -260,6 +260,32 @@ export class AssistantView extends LitElement {
                 color: var(--text-muted);
             }
 
+            button.input-paste-btn {
+                background: transparent;
+                border: none;
+                box-shadow: none;
+                color: var(--text-muted);
+                cursor: pointer;
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                padding: 4px;
+                margin-left: 4px;
+                min-width: 0;
+                border-radius: 6px;
+                flex-shrink: 0;
+                transition: color var(--transition);
+            }
+
+            button.input-paste-btn:hover {
+                color: var(--text-primary);
+            }
+
+            button.input-paste-btn svg {
+                width: 14px;
+                height: 14px;
+            }
+
             .analyze-btn {
                 position: relative;
                 background: var(--bg-elevated);
@@ -683,6 +709,8 @@ export class AssistantView extends LitElement {
             ipcRenderer.on('scroll-response-down', this.handleScrollDown);
             this.handleFreeTyping = (_event, message) => this.applyFreeTyping(message);
             ipcRenderer.on('free-typing', this.handleFreeTyping);
+            this.handlePasteFromIpc = (_event, text) => this.insertTextIntoInput(text);
+            ipcRenderer.on('paste-clipboard-text', this.handlePasteFromIpc);
         }
     }
 
@@ -697,6 +725,7 @@ export class AssistantView extends LitElement {
             if (this.handleScrollUp) ipcRenderer.removeListener('scroll-response-up', this.handleScrollUp);
             if (this.handleScrollDown) ipcRenderer.removeListener('scroll-response-down', this.handleScrollDown);
             if (this.handleFreeTyping) ipcRenderer.removeListener('free-typing', this.handleFreeTyping);
+            if (this.handlePasteFromIpc) ipcRenderer.removeListener('paste-clipboard-text', this.handlePasteFromIpc);
         }
         this._freeTyping = false;
         clearTimeout(this._freeTypingErrorTimer);
@@ -743,9 +772,43 @@ export class AssistantView extends LitElement {
     }
 
     handleTextInputPointerDown() {
-        if (!this._freeTyping && window.require) {
-            const { ipcRenderer } = window.require('electron');
-            ipcRenderer.send('start-free-typing');
+        // Focusable stealth handling is managed by CheatingDaddyApp without locking global keyboard shortcuts.
+    }
+
+    insertTextIntoInput(rawText) {
+        if (typeof rawText !== 'string' || !rawText) return;
+        const clean = rawText.replace(/\r?\n/g, ' ');
+        const input = this.shadowRoot?.querySelector('#textInput');
+        if (!input) return;
+
+        const current = input.value || '';
+        const start = typeof input.selectionStart === 'number' ? input.selectionStart : current.length;
+        const end = typeof input.selectionEnd === 'number' ? input.selectionEnd : current.length;
+        const updated = (current.slice(0, start) + clean + current.slice(end)).slice(0, 4000);
+        input.value = updated;
+        const cursor = Math.min(start + clean.length, updated.length);
+        try {
+            input.setSelectionRange(cursor, cursor);
+        } catch (_) {}
+        input.scrollLeft = input.scrollWidth;
+    }
+
+    async handlePasteText() {
+        let text = '';
+        try {
+            if (window.cheatingDaddy?.readClipboardText) {
+                text = await window.cheatingDaddy.readClipboardText();
+            } else if (navigator.clipboard?.readText) {
+                text = await navigator.clipboard.readText();
+            }
+        } catch (_) {}
+        this.insertTextIntoInput(text);
+        const input = this.shadowRoot?.querySelector('#textInput');
+        if (input) {
+            if (window.require) {
+                window.require('electron').ipcRenderer.sendSync('set-window-focusable', { focusable: true, focusNow: true });
+            }
+            input.focus();
         }
     }
 
@@ -1005,7 +1068,7 @@ export class AssistantView extends LitElement {
                                                 class="nav-btn"
                                                 @click=${this.navigateToPreviousResponse}
                                                 ?disabled=${this.currentResponseIndex <= 0}
-                                                title="Previous response"
+                                                aria-label="Previous response"
                                             >
                                                 <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">
                                                     <path
@@ -1018,7 +1081,7 @@ export class AssistantView extends LitElement {
                                                 class="nav-btn"
                                                 @click=${this.navigateToNextResponse}
                                                 ?disabled=${this.currentResponseIndex >= this.responses.length - 1}
-                                                title="Next response"
+                                                aria-label="Next response"
                                             >
                                                 <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">
                                                     <path
@@ -1029,7 +1092,7 @@ export class AssistantView extends LitElement {
                                         `
                                       : ''
                               }
-                              <button class="nav-btn" @click=${this.copyResponse} title="Copy response (or selected text)" aria-label="Copy response">
+                              <button class="nav-btn" @click=${this.copyResponse} aria-label="Copy response">
                                   ${
                                       this._copied
                                           ? html`<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">
@@ -1055,10 +1118,17 @@ export class AssistantView extends LitElement {
                     <input
                         type="text"
                         id="textInput"
-                        placeholder=${this._freeTyping ? 'Start typing…' : 'Click to type or press Ctrl+Shift+Space...'}
+                        placeholder=${this._freeTyping ? 'Start typing…' : 'Type or paste message (Ctrl+V)...'}
                         @pointerdown=${this.handleTextInputPointerDown}
                         @keydown=${this.handleTextKeydown}
                     />
+                    <button type="button" class="input-paste-btn" aria-label="Paste from clipboard" @click=${() => this.handlePasteText()}>
+                        <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">
+                            <path
+                                d="M200,32H163.74a47.92,47.92,0,0,0-71.48,0H56A16,16,0,0,0,40,48V216a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V48A16,16,0,0,0,200,32Zm-72,0a32,32,0,0,1,32,32H96A32,32,0,0,1,128,32Zm72,184H56V48H82.75A47.93,47.93,0,0,0,80,64v8a8,8,0,0,0,8,8h80a8,8,0,0,0,8-8V64a47.93,47.93,0,0,0-2.75-16H200Z"
+                            />
+                        </svg>
+                    </button>
                     ${this._freeTyping ? html`<svg class="free-typing-ring" aria-hidden="true"><rect></rect></svg>` : ''}
                 </div>
                 <button

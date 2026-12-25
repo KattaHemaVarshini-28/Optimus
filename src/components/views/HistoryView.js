@@ -989,11 +989,7 @@ export class HistoryView extends LitElement {
                             <button type="button" class="report-btn" @click=${() => this.onExternalLink?.(dashboardUrl)}>Open on Web</button>
                         </div>
                     </div>
-                    <div
-                        class="message-body"
-                        .innerHTML=${renderMarkdown(this._reportData.reportMarkdown)}
-                        @click=${this.handleMarkdownLink}
-                    ></div>
+                    <div class="message-body" .innerHTML=${renderMarkdown(this._reportData.reportMarkdown)} @click=${this.handleMarkdownLink}></div>
                 </div>
             `;
         }
@@ -1018,9 +1014,11 @@ export class HistoryView extends LitElement {
         return html`
             <div class="report-empty">
                 <div>
-                    ${this._reportData?.reportStatus === 'failed'
-                        ? 'Previous report generation failed. Try generating it again.'
-                        : 'No AI report generated for this session yet.'}
+                    ${
+                        this._reportData?.reportStatus === 'failed'
+                            ? 'Previous report generation failed. Try generating it again.'
+                            : 'No AI report generated for this session yet.'
+                    }
                 </div>
                 <div class="report-actions">
                     <button
@@ -1135,16 +1133,14 @@ export class HistoryView extends LitElement {
 
         return html`
             <div class="detail-top">
-                <button class="icon-button back-btn" @click=${this.closeSession} aria-label="Back to history" title="Back to history">
+                <button class="icon-button back-btn" @click=${this.closeSession} aria-label="Back to history">
                     <svg width="20" height="20" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">
                         <path
                             d="M224,128a8,8,0,0,1-8,8H59.31l58.35,58.34a8,8,0,0,1-11.32,11.32l-72-72a8,8,0,0,1,0-11.32l72-72a8,8,0,0,1,11.32,11.32L59.31,120H216A8,8,0,0,1,224,128Z"
                         />
                     </svg>
                 </button>
-                <div class="page-title" title=${this.selectedSession.title || 'Session Detail'}>
-                    ${this.selectedSession.title || 'Session Detail'}
-                </div>
+                <div class="page-title">${this.selectedSession.title || 'Session Detail'}</div>
                 <div class="segments" role="group" aria-label="Session content">
                     <button
                         class="brand-segment"
@@ -1155,13 +1151,15 @@ export class HistoryView extends LitElement {
                     >
                         Conversation (${conversationCount})
                     </button>
-                    ${this._isCloudSession(this.selectedSession)
-                        ? html`
-                              <button class="brand-segment" aria-pressed=${this.activeTab === 'report'} @click=${() => this._openReportTab()}>
-                                  AI Report
-                              </button>
-                          `
-                        : ''}
+                    ${
+                        this._isCloudSession(this.selectedSession)
+                            ? html`
+                                  <button class="brand-segment" aria-pressed=${this.activeTab === 'report'} @click=${() => this._openReportTab()}>
+                                      AI Report
+                                  </button>
+                              `
+                            : ''
+                    }
                     <button
                         class="brand-segment"
                         aria-pressed=${this.activeTab === 'context'}

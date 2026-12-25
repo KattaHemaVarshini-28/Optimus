@@ -467,6 +467,7 @@ function setupMixedWindowsAudioProcessing(systemStream, micStream) {
     let localBuffer = [];
     const samplesPerChunk = SAMPLE_RATE * AUDIO_CHUNK_DURATION;
 
+    let audioSendInFlight = false;
     audioProcessor.onaudioprocess = async e => {
         if (!voiceListeningEnabled) {
             localBuffer = [];
@@ -474,16 +475,21 @@ function setupMixedWindowsAudioProcessing(systemStream, micStream) {
         }
         const inputData = e.inputBuffer.getChannelData(0);
         localBuffer.push(...inputData);
+        if (audioSendInFlight) return;
+        audioSendInFlight = true;
+        try {
+            while (localBuffer.length >= samplesPerChunk) {
+                const chunk = localBuffer.splice(0, samplesPerChunk);
+                const pcmData16 = convertFloat32ToInt16(chunk);
+                const base64Data = arrayBufferToBase64(pcmData16.buffer);
 
-        while (localBuffer.length >= samplesPerChunk) {
-            const chunk = localBuffer.splice(0, samplesPerChunk);
-            const pcmData16 = convertFloat32ToInt16(chunk);
-            const base64Data = arrayBufferToBase64(pcmData16.buffer);
-
-            await ipcRenderer.invoke('send-mic-audio-content', {
-                data: base64Data,
-                mimeType: 'audio/pcm;rate=24000',
-            });
+                await ipcRenderer.invoke('send-mic-audio-content', {
+                    data: base64Data,
+                    mimeType: 'audio/pcm;rate=24000',
+                });
+            }
+        } finally {
+            audioSendInFlight = false;
         }
     };
 
@@ -500,6 +506,7 @@ function setupLinuxMicProcessing(micStream) {
     let audioBuffer = [];
     const samplesPerChunk = SAMPLE_RATE * AUDIO_CHUNK_DURATION;
 
+    let micSendInFlight = false;
     micProcessor.onaudioprocess = async e => {
         if (!voiceListeningEnabled) {
             audioBuffer = [];
@@ -507,16 +514,21 @@ function setupLinuxMicProcessing(micStream) {
         }
         const inputData = e.inputBuffer.getChannelData(0);
         audioBuffer.push(...inputData);
+        if (micSendInFlight) return;
+        micSendInFlight = true;
+        try {
+            while (audioBuffer.length >= samplesPerChunk) {
+                const chunk = audioBuffer.splice(0, samplesPerChunk);
+                const pcmData16 = convertFloat32ToInt16(chunk);
+                const base64Data = arrayBufferToBase64(pcmData16.buffer);
 
-        while (audioBuffer.length >= samplesPerChunk) {
-            const chunk = audioBuffer.splice(0, samplesPerChunk);
-            const pcmData16 = convertFloat32ToInt16(chunk);
-            const base64Data = arrayBufferToBase64(pcmData16.buffer);
-
-            await ipcRenderer.invoke('send-mic-audio-content', {
-                data: base64Data,
-                mimeType: 'audio/pcm;rate=24000',
-            });
+                await ipcRenderer.invoke('send-mic-audio-content', {
+                    data: base64Data,
+                    mimeType: 'audio/pcm;rate=24000',
+                });
+            }
+        } finally {
+            micSendInFlight = false;
         }
     };
 
@@ -533,6 +545,7 @@ function setupLinuxSystemAudioProcessing() {
 
     let audioBuffer = [];
     const samplesPerChunk = SAMPLE_RATE * AUDIO_CHUNK_DURATION;
+    let sysSendInFlight = false;
 
     audioProcessor.onaudioprocess = async e => {
         if (!voiceListeningEnabled) {
@@ -541,16 +554,21 @@ function setupLinuxSystemAudioProcessing() {
         }
         const inputData = e.inputBuffer.getChannelData(0);
         audioBuffer.push(...inputData);
+        if (sysSendInFlight) return;
+        sysSendInFlight = true;
+        try {
+            while (audioBuffer.length >= samplesPerChunk) {
+                const chunk = audioBuffer.splice(0, samplesPerChunk);
+                const pcmData16 = convertFloat32ToInt16(chunk);
+                const base64Data = arrayBufferToBase64(pcmData16.buffer);
 
-        while (audioBuffer.length >= samplesPerChunk) {
-            const chunk = audioBuffer.splice(0, samplesPerChunk);
-            const pcmData16 = convertFloat32ToInt16(chunk);
-            const base64Data = arrayBufferToBase64(pcmData16.buffer);
-
-            await ipcRenderer.invoke('send-audio-content', {
-                data: base64Data,
-                mimeType: 'audio/pcm;rate=24000',
-            });
+                await ipcRenderer.invoke('send-audio-content', {
+                    data: base64Data,
+                    mimeType: 'audio/pcm;rate=24000',
+                });
+            }
+        } finally {
+            sysSendInFlight = false;
         }
     };
 
@@ -565,6 +583,7 @@ function setupWindowsLoopbackProcessing() {
 
     let audioBuffer = [];
     const samplesPerChunk = SAMPLE_RATE * AUDIO_CHUNK_DURATION;
+    let winSendInFlight = false;
 
     audioProcessor.onaudioprocess = async e => {
         if (!voiceListeningEnabled) {
@@ -573,16 +592,21 @@ function setupWindowsLoopbackProcessing() {
         }
         const inputData = e.inputBuffer.getChannelData(0);
         audioBuffer.push(...inputData);
+        if (winSendInFlight) return;
+        winSendInFlight = true;
+        try {
+            while (audioBuffer.length >= samplesPerChunk) {
+                const chunk = audioBuffer.splice(0, samplesPerChunk);
+                const pcmData16 = convertFloat32ToInt16(chunk);
+                const base64Data = arrayBufferToBase64(pcmData16.buffer);
 
-        while (audioBuffer.length >= samplesPerChunk) {
-            const chunk = audioBuffer.splice(0, samplesPerChunk);
-            const pcmData16 = convertFloat32ToInt16(chunk);
-            const base64Data = arrayBufferToBase64(pcmData16.buffer);
-
-            await ipcRenderer.invoke('send-audio-content', {
-                data: base64Data,
-                mimeType: 'audio/pcm;rate=24000',
-            });
+                await ipcRenderer.invoke('send-audio-content', {
+                    data: base64Data,
+                    mimeType: 'audio/pcm;rate=24000',
+                });
+            }
+        } finally {
+            winSendInFlight = false;
         }
     };
 
@@ -835,34 +859,38 @@ window.captureManualScreenshot = captureManualScreenshot;
 
 function stopCapture() {
     cloudCapture = false;
-    cloudMicStream?.getTracks().forEach(track => track.stop());
+    try {
+        cloudMicStream?.getTracks().forEach(track => track.stop());
+    } catch {}
     cloudMicStream = null;
-    cloudMicContext?.close();
+    try {
+        cloudMicContext?.close()?.catch?.(() => {});
+    } catch {}
     cloudMicContext = null;
     if (screenshotInterval) {
         clearInterval(screenshotInterval);
         screenshotInterval = null;
     }
 
-    if (audioProcessor) {
-        audioProcessor.disconnect();
-        audioProcessor = null;
-    }
+    try {
+        audioProcessor?.disconnect();
+    } catch {}
+    audioProcessor = null;
 
-    if (micAudioProcessor) {
-        micAudioProcessor.disconnect();
-        micAudioProcessor = null;
-    }
+    try {
+        micAudioProcessor?.disconnect();
+    } catch {}
+    micAudioProcessor = null;
 
-    if (audioContext) {
-        audioContext.close();
-        audioContext = null;
-    }
+    try {
+        audioContext?.close()?.catch?.(() => {});
+    } catch {}
+    audioContext = null;
 
-    if (mediaStream) {
-        mediaStream.getTracks().forEach(track => track.stop());
-        mediaStream = null;
-    }
+    try {
+        mediaStream?.getTracks().forEach(track => track.stop());
+    } catch {}
+    mediaStream = null;
 
     if (isMacOS) {
         ipcRenderer.invoke('stop-macos-audio').catch(err => {
@@ -1080,6 +1108,7 @@ const cheatingDaddy = {
     startCapture,
     stopCapture,
     setVoiceListening,
+    readClipboardText: () => ipcRenderer.invoke('clipboard-read-text'),
     sendTextMessage,
     handleShortcut,
     storage,
