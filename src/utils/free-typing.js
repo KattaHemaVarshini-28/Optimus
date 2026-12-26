@@ -32,7 +32,12 @@ const MAX_PASTE = 4000;
 
 let active = false;
 let held = [];
-let target = null; // { send(channel, payload), isAlive() }
+let target = null; // { send(channel, payload), isAlive(), shouldAutoRelease?() }
+let lastActivityAt = 0;
+let idleTimer = null;
+
+const IDLE_OUTSIDE_MS = 3500;
+const IDLE_HARD_MS = 15000;
 
 function keyMap() {
     const keys = [];
@@ -63,8 +68,16 @@ function notify(payload) {
     if (target?.isAlive()) target.send('free-typing', payload);
 }
 
+function clearIdleTimer() {
+    if (idleTimer) {
+        clearInterval(idleTimer);
+        idleTimer = null;
+    }
+}
+
 function press(action) {
     if (!active) return;
+    lastActivityAt = Date.now();
     if (action.stop) {
         stop(action.stop);
         return;
@@ -100,6 +113,22 @@ function start(shortcut) {
         return false;
     }
     active = true;
+    lastActivityAt = Date.now();
+    clearIdleTimer();
+    idleTimer = setInterval(() => {
+        if (!active) {
+            clearIdleTimer();
+            return;
+        }
+        if (!target?.isAlive()) {
+            release();
+            return;
+        }
+        const idleMs = Date.now() - lastActivityAt;
+        if (idleMs >= IDLE_HARD_MS || (idleMs >= IDLE_OUTSIDE_MS && target.shouldAutoRelease?.())) {
+            stop('cancel');
+        }
+    }, 500);
     notify({ type: 'state', active: true, shortcut });
     return true;
 }
@@ -108,6 +137,7 @@ function start(shortcut) {
 function stop(reason = 'cancel') {
     if (!active) return;
     active = false;
+    clearIdleTimer();
     giveBack();
     notify({ type: 'state', active: false, reason });
 }
@@ -121,6 +151,7 @@ function toggle(shortcut) {
 function release() {
     const wasActive = active;
     active = false;
+    clearIdleTimer();
     giveBack();
     if (wasActive) notify({ type: 'state', active: false, reason: 'cancel' });
 }

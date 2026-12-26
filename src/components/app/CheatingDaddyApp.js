@@ -723,17 +723,6 @@ export class CheatingDaddyApp extends LitElement {
         if (window.require) {
             const { ipcRenderer } = window.require('electron');
 
-            const EDITABLE_SELECTOR =
-                'input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]), textarea, select, [contenteditable="true"]';
-
-            const getDeepActiveElement = () => {
-                let active = document.activeElement;
-                while (active && active.shadowRoot && active.shadowRoot.activeElement) {
-                    active = active.shadowRoot.activeElement;
-                }
-                return active;
-            };
-
             this._onGlobalPointerDown = event => {
                 const path = event.composedPath ? event.composedPath() : [event.target];
                 const isLiveSettingsTrigger = path.some(el => el instanceof Element && el.matches('.live-bar-back[aria-haspopup="dialog"]'));
@@ -746,42 +735,9 @@ export class CheatingDaddyApp extends LitElement {
                         ipcRenderer.send('stop-free-typing');
                     }
                 }
-                const isEditable = path.some(el => el instanceof Element && el.matches(EDITABLE_SELECTOR));
-                clearTimeout(this._focusableTimer);
-                if (isEditable) {
-                    ipcRenderer.sendSync('set-window-focusable', { focusable: true, focusNow: true });
-                } else {
-                    const active = getDeepActiveElement();
-                    if (active && active instanceof Element && active.matches(EDITABLE_SELECTOR) && typeof active.blur === 'function') {
-                        active.blur();
-                    }
-                    ipcRenderer.send('set-window-focusable', { focusable: false, focusNow: false });
-                }
-            };
-
-            this._onGlobalFocusIn = event => {
-                const path = event.composedPath ? event.composedPath() : [event.target];
-                const isEditable = path.some(el => el instanceof Element && el.matches(EDITABLE_SELECTOR));
-                if (isEditable) {
-                    clearTimeout(this._focusableTimer);
-                    ipcRenderer.sendSync('set-window-focusable', { focusable: true, focusNow: false });
-                }
-            };
-
-            this._onGlobalFocusOut = () => {
-                clearTimeout(this._focusableTimer);
-                this._focusableTimer = setTimeout(() => {
-                    const active = getDeepActiveElement();
-                    const stillEditable = active && active instanceof Element && active.matches(EDITABLE_SELECTOR);
-                    if (!stillEditable) {
-                        ipcRenderer.send('set-window-focusable', { focusable: false, focusNow: false });
-                    }
-                }, 60);
             };
 
             window.addEventListener('pointerdown', this._onGlobalPointerDown, true);
-            window.addEventListener('focusin', this._onGlobalFocusIn, true);
-            window.addEventListener('focusout', this._onGlobalFocusOut, true);
 
             ipcRenderer.on('cloud-response', (_, response) => this.handleCloudResponse(response));
             ipcRenderer.on('cloud-billing-update', (_, billing) => {
@@ -818,15 +774,8 @@ export class CheatingDaddyApp extends LitElement {
     disconnectedCallback() {
         super.disconnectedCallback();
         this._stopTimer();
-        clearTimeout(this._focusableTimer);
         if (this._onGlobalPointerDown) {
             window.removeEventListener('pointerdown', this._onGlobalPointerDown, true);
-        }
-        if (this._onGlobalFocusIn) {
-            window.removeEventListener('focusin', this._onGlobalFocusIn, true);
-        }
-        if (this._onGlobalFocusOut) {
-            window.removeEventListener('focusout', this._onGlobalFocusOut, true);
         }
         if (window.require) {
             const { ipcRenderer } = window.require('electron');
@@ -951,7 +900,6 @@ export class CheatingDaddyApp extends LitElement {
             if (window.require) {
                 const { ipcRenderer } = window.require('electron');
                 ipcRenderer.send('stop-free-typing');
-                ipcRenderer.send('set-window-focusable', { focusable: false, focusNow: false });
                 try {
                     await Promise.race([ipcRenderer.invoke('close-session'), new Promise(resolve => setTimeout(resolve, 1200))]);
                 } catch (_) {}
@@ -975,11 +923,22 @@ export class CheatingDaddyApp extends LitElement {
     }
 
     _startHeaderDrag(event) {
-        if (event.button !== 0 || event.target.closest('button, input, textarea, select, a, .navigation-meta, .window-controls')) return;
+        const path = event.composedPath ? event.composedPath() : [event.target];
+        const isInteractive = path.some(
+            el =>
+                el instanceof Element &&
+                el.matches('button, input, textarea, select, option, a, .navigation-meta, .window-controls, .segments button')
+        );
+        if (event.button !== 0 || isInteractive) {
+            this._headerDragged = false;
+            return;
+        }
         this._headerDragged = false;
         this._headerDrag = { x: event.screenX, y: event.screenY, pointerId: event.pointerId, target: event.target };
         // Capture on the original tab so a click without movement still activates it.
-        event.target.setPointerCapture(event.pointerId);
+        try {
+            event.target.setPointerCapture(event.pointerId);
+        } catch (_) {}
         if (window.require) window.require('electron').ipcRenderer.send('window-drag-start');
     }
 
@@ -990,10 +949,13 @@ export class CheatingDaddyApp extends LitElement {
     }
 
     _endHeaderDrag(event) {
-        if (!this._headerDrag || event.pointerId !== this._headerDrag.pointerId) return;
+        if (!this._headerDrag || (event && event.pointerId !== this._headerDrag.pointerId)) return;
         const { target, pointerId } = this._headerDrag;
         this._headerDrag = null;
-        if (target.hasPointerCapture(pointerId)) target.releasePointerCapture(pointerId);
+        this._headerDragged = false;
+        try {
+            if (target?.hasPointerCapture?.(pointerId)) target.releasePointerCapture(pointerId);
+        } catch (_) {}
         if (window.require) window.require('electron').ipcRenderer.send('window-drag-end');
     }
 

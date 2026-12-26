@@ -56,24 +56,19 @@ function moveWindow(mainWindow, dx, dy) {
     }
 }
 
-function setWindowStealthFocusable(mainWindow, focusable, focusNow = false) {
+function setWindowStealthFocusable(mainWindow, focusable) {
     if (process.platform !== 'win32' || !mainWindow || mainWindow.isDestroyed()) return;
     try {
-        mainWindow.setSkipTaskbar(true);
-        if (!focusable) {
+        const want = Boolean(focusable);
+        if (!want) {
             if (mainWindow.isFocused()) {
                 mainWindow.blur();
             }
             if (mainWindow.isFocusable()) {
                 mainWindow.setFocusable(false);
             }
-        } else {
-            if (!mainWindow.isFocusable()) {
-                mainWindow.setFocusable(true);
-            }
-            if (focusNow) {
-                mainWindow.focus();
-            }
+        } else if (!mainWindow.isFocusable()) {
+            mainWindow.setFocusable(true);
         }
         mainWindow.setSkipTaskbar(true);
         mainWindow.setAlwaysOnTop(true, 'screen-saver', 1);
@@ -578,6 +573,16 @@ function setupWindowIpcHandlers(mainWindow, sendToRenderer, geminiSessionRef, in
     freeTyping.attach({
         isAlive: () => !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed(),
         send: (channel, payload) => mainWindow.webContents.send(channel, payload),
+        shouldAutoRelease: () => {
+            if (mainWindow.isDestroyed() || !mainWindow.isVisible()) return true;
+            try {
+                const cursor = screen.getCursorScreenPoint();
+                const bounds = mainWindow.getBounds();
+                return cursor.x < bounds.x || cursor.x > bounds.x + bounds.width || cursor.y < bounds.y || cursor.y > bounds.y + bounds.height;
+            } catch {
+                return false;
+            }
+        },
     });
     const endFreeTyping = () => freeTyping.release();
     mainWindow.on('focus', endFreeTyping);
@@ -619,15 +624,16 @@ function setupWindowIpcHandlers(mainWindow, sendToRenderer, geminiSessionRef, in
 
     const onSetFocusable = (event, payload) => {
         const focusable = typeof payload === 'boolean' ? payload : payload?.focusable;
-        const focusNow = typeof payload === 'object' && payload ? payload.focusNow === true : Boolean(focusable);
         if (mainWindow.isDestroyed() || event.sender !== mainWindow.webContents || typeof focusable !== 'boolean') {
             event.returnValue = false;
             return;
         }
-        if (!focusable && shortcutRecording) {
+        // During live session on Windows, keep focusable strictly false so browser fullscreen and taskbar are never disturbed.
+        const nextFocusable = liveViewActive ? false : focusable;
+        if (!nextFocusable && shortcutRecording) {
             setRecording(false);
         }
-        setWindowStealthFocusable(mainWindow, focusable, focusNow);
+        setWindowStealthFocusable(mainWindow, nextFocusable);
         event.returnValue = true;
     };
     ipcMain.on('set-window-focusable', onSetFocusable);
@@ -637,6 +643,16 @@ function setupWindowIpcHandlers(mainWindow, sendToRenderer, geminiSessionRef, in
 
     const onContextMenu = (_event, params) => {
         if (mainWindow.isDestroyed()) return;
+        // In non-focusable live mode on Windows, paste directly without opening a focus-stealing OS menu
+        if (liveViewActive && process.platform === 'win32') {
+            if (params.isEditable) {
+                const text = clipboard.readText();
+                if (text && !mainWindow.webContents.isDestroyed()) {
+                    mainWindow.webContents.send('paste-clipboard-text', text);
+                }
+            }
+            return;
+        }
         const template = [];
         if (params.isEditable) {
             template.push(
