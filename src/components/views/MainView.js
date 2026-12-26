@@ -696,6 +696,11 @@ export class MainView extends LitElement {
         _token: { state: true },
         _geminiKey: { state: true },
         _groqKey: { state: true },
+        _altKey: { state: true },
+        _screenProvider: { state: true },
+        _altProviderPreset: { state: true },
+        _altBaseUrl: { state: true },
+        _altModel: { state: true },
         _openaiKey: { state: true },
         _geminiLiveModel: { state: true },
         _groqModel: { state: true },
@@ -743,6 +748,11 @@ export class MainView extends LitElement {
         this._token = '';
         this._geminiKey = '';
         this._groqKey = '';
+        this._altKey = '';
+        this._screenProvider = 'auto';
+        this._altProviderPreset = 'openrouter';
+        this._altBaseUrl = 'https://openrouter.ai/api/v1';
+        this._altModel = 'openrouter/free';
         this._openaiKey = '';
         this._geminiLiveModel = 'gemini-3.1-flash-live-preview';
         this._groqModel = 'qwen/qwen3.8-27b';
@@ -782,6 +792,11 @@ export class MainView extends LitElement {
             this._token = creds.cloudToken || '';
             this._geminiKey = (await cheatingDaddy.storage.getApiKey().catch(() => '')) || '';
             this._groqKey = (await cheatingDaddy.storage.getGroqApiKey().catch(() => '')) || '';
+            this._altKey = (await cheatingDaddy.storage.getAltApiKey?.().catch(() => '')) || creds.altApiKey || '';
+            this._screenProvider = config.screenProvider || 'auto';
+            this._altProviderPreset = config.altProviderPreset || 'openrouter';
+            this._altBaseUrl = config.altBaseUrl || 'https://openrouter.ai/api/v1';
+            this._altModel = config.altModel || 'openrouter/free';
             this._openaiKey = creds.openaiKey || '';
             this._geminiLiveModel = config.geminiLiveModel || 'gemini-3.1-flash-live-preview';
             this._groqModel = config.groqModel || 'qwen/qwen3.8-27b';
@@ -950,7 +965,58 @@ export class MainView extends LitElement {
 
     async _saveGroqKey(val) {
         this._groqKey = val;
+        this._keyError = false;
         await cheatingDaddy.storage.setGroqApiKey(val);
+        this.requestUpdate();
+    }
+
+    async _saveAltKey(val) {
+        this._altKey = val;
+        this._keyError = false;
+        if (cheatingDaddy.storage.setAltApiKey) {
+            await cheatingDaddy.storage.setAltApiKey(val);
+        } else {
+            const creds = await cheatingDaddy.storage.getCredentials().catch(() => ({}));
+            await cheatingDaddy.storage.setCredentials({ ...creds, altApiKey: val });
+        }
+        this.requestUpdate();
+    }
+
+    async _saveScreenProvider(val) {
+        this._screenProvider = val;
+        await cheatingDaddy.storage.updateConfig('screenProvider', val);
+        this.requestUpdate();
+    }
+
+    async _saveAltProviderPreset(preset) {
+        const presets = {
+            openrouter: { baseUrl: 'https://openrouter.ai/api/v1', model: 'openrouter/free' },
+            mistral: { baseUrl: 'https://api.mistral.ai/v1', model: 'pixtral-12b-2409' },
+            nvidia: { baseUrl: 'https://integrate.api.nvidia.com/v1', model: 'nvidia/nemotron-nano-12b-v2-vl' },
+            openai: { baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
+            custom: { baseUrl: this._altBaseUrl || '', model: this._altModel || '' },
+        };
+        const chosen = presets[preset] || presets.openrouter;
+        this._altProviderPreset = preset;
+        if (preset !== 'custom') {
+            this._altBaseUrl = chosen.baseUrl;
+            this._altModel = chosen.model;
+            await cheatingDaddy.storage.updateConfig('altBaseUrl', chosen.baseUrl);
+            await cheatingDaddy.storage.updateConfig('altModel', chosen.model);
+        }
+        await cheatingDaddy.storage.updateConfig('altProviderPreset', preset);
+        this.requestUpdate();
+    }
+
+    async _saveAltBaseUrl(val) {
+        this._altBaseUrl = val;
+        await cheatingDaddy.storage.updateConfig('altBaseUrl', val);
+        this.requestUpdate();
+    }
+
+    async _saveAltModel(val) {
+        this._altModel = val;
+        await cheatingDaddy.storage.updateConfig('altModel', val);
         this.requestUpdate();
     }
 
@@ -1037,7 +1103,7 @@ export class MainView extends LitElement {
         if (this._showCloud || this.isInitializing || this.downloadProgress.active) return;
 
         if (this._mode === 'byok') {
-            if (!this._geminiKey.trim()) {
+            if (!this._geminiKey.trim() && !this._groqKey.trim() && !this._altKey.trim()) {
                 this._keyError = true;
                 this.requestUpdate();
                 return;
@@ -1233,8 +1299,122 @@ export class MainView extends LitElement {
                         </span>
                     </label>
 
+                    <div class="form-group">
+                        <label class="form-label" for="screen-provider">Analyze Screen Provider</label>
+                        <select id="screen-provider" .value=${this._screenProvider} @change=${e => this._saveScreenProvider(e.target.value)}>
+                            <option value="auto" ?selected=${this._screenProvider === 'auto'}>Auto (Rotate Gemini + Groq + Alternative API)</option>
+                            <option value="groq" ?selected=${this._screenProvider === 'groq'}>
+                                Groq first (qwen3.8-27b · 100/day, then fallback)
+                            </option>
+                            <option value="alt" ?selected=${this._screenProvider === 'alt'}>
+                                Alternative Vision API first (OpenRouter / Custom)
+                            </option>
+                            <option value="gemini" ?selected=${this._screenProvider === 'gemini'}>
+                                Gemini first (multi-model pool, then fallback)
+                            </option>
+                        </select>
+                        <div class="form-hint">
+                            Auto seamlessly rotates across free Gemini models, Groq Vision, and Alternative API when any limit is reached.
+                        </div>
+                    </div>
+
                     <div class="config-note">
                         If the Groq API key is empty, Gemini Live is used for answers instead. Its answer quality may be lower.
+                    </div>
+                </div>
+            </details>
+
+            <details class="config-section">
+                <summary class="config-summary">
+                    <span class="config-summary-text">
+                        <span class="config-summary-title">Alternative Vision API</span>
+                        <span class="config-summary-description"
+                            >OpenRouter, Mistral, NVIDIA NIM, or custom endpoint for extra Analyze Screen quota</span
+                        >
+                    </span>
+                    ${this._renderConfigChevron()}
+                </summary>
+                <div class="config-content">
+                    <div class="form-group">
+                        <label class="form-label" for="alt-provider-preset">Provider</label>
+                        <select
+                            id="alt-provider-preset"
+                            .value=${this._altProviderPreset}
+                            @change=${e => this._saveAltProviderPreset(e.target.value)}
+                        >
+                            <option value="openrouter" ?selected=${this._altProviderPreset === 'openrouter'}>
+                                OpenRouter (Free vision router · 50–1,000/day)
+                            </option>
+                            <option value="mistral" ?selected=${this._altProviderPreset === 'mistral'}>Mistral AI (Pixtral / Mistral Small)</option>
+                            <option value="nvidia" ?selected=${this._altProviderPreset === 'nvidia'}>NVIDIA NIM (Nemotron Vision)</option>
+                            <option value="openai" ?selected=${this._altProviderPreset === 'openai'}>OpenAI (GPT-4o mini)</option>
+                            <option value="custom" ?selected=${this._altProviderPreset === 'custom'}>Custom OpenAI-Compatible URL</option>
+                        </select>
+                    </div>
+
+                    <div class="form-group">
+                        <label class="form-label" for="alt-api-key">Alternative API Key</label>
+                        <input
+                            id="alt-api-key"
+                            type="password"
+                            placeholder="Optional — used as fallback or primary for Analyze Screen"
+                            .value=${this._altKey}
+                            @input=${e => this._saveAltKey(e.target.value)}
+                        />
+                        <div class="form-hint">
+                            ${
+                                this._altProviderPreset === 'openrouter'
+                                    ? html`<button type="button" class="link" @click=${() => this.onExternalLink('https://openrouter.ai/keys')}>
+                                          Get free OpenRouter key
+                                      </button>`
+                                    : this._altProviderPreset === 'mistral'
+                                      ? html`<button
+                                            type="button"
+                                            class="link"
+                                            @click=${() => this.onExternalLink('https://console.mistral.ai/api-keys')}
+                                        >
+                                            Get Mistral key
+                                        </button>`
+                                      : this._altProviderPreset === 'nvidia'
+                                        ? html`<button type="button" class="link" @click=${() => this.onExternalLink('https://build.nvidia.com')}>
+                                              Get NVIDIA NIM key
+                                          </button>`
+                                        : this._altProviderPreset === 'openai'
+                                          ? html`<button
+                                                type="button"
+                                                class="link"
+                                                @click=${() => this.onExternalLink('https://platform.openai.com/api-keys')}
+                                            >
+                                                Get OpenAI key
+                                            </button>`
+                                          : html`<span>Works with any OpenAI-compatible /v1/chat/completions vision endpoint.</span>`
+                            }
+                        </div>
+                    </div>
+
+                    <div class="form-group">
+                        <label class="form-label" for="alt-base-url">Base URL</label>
+                        <input
+                            id="alt-base-url"
+                            type="text"
+                            placeholder="https://openrouter.ai/api/v1"
+                            .value=${this._altBaseUrl}
+                            @input=${e => this._saveAltBaseUrl(e.target.value)}
+                        />
+                    </div>
+
+                    <div class="form-group">
+                        <label class="form-label" for="alt-model">Vision Model</label>
+                        <input
+                            id="alt-model"
+                            type="text"
+                            placeholder="openrouter/free"
+                            .value=${this._altModel}
+                            @input=${e => this._saveAltModel(e.target.value)}
+                        />
+                        <div class="form-hint">
+                            With OpenRouter free, Optimus also auto-rotates across free Nemotron & Gemma vision models on rate limit.
+                        </div>
                     </div>
                 </div>
             </details>

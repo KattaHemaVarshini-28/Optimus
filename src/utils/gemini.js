@@ -6,9 +6,13 @@ const { saveDebugAudio } = require('../audioUtils');
 const { getSystemPrompt } = require('./prompts');
 const {
     getAvailableModel,
+    getAvailableGeminiVisionModels,
+    markModelUnavailable,
+    isModelAvailable,
     incrementLimitCount,
     getApiKey,
     getGroqApiKey,
+    getAltApiKey,
     incrementCharUsage,
     getConfig,
     updateConfig,
@@ -75,7 +79,7 @@ function setVoiceListeningEnabled(enabled) {
         if (currentProviderMode === 'local') {
             try {
                 getLocalAi().clearLocalAudioBuffer?.();
-            } catch {}
+            } catch { }
         }
         sendToRenderer('update-status', 'Voice off (manual only)');
     } else {
@@ -98,6 +102,8 @@ let cachedApiKey = null;
 let cachedApiKeyTime = 0;
 let cachedGroqApiKey = null;
 let cachedGroqApiKeyTime = 0;
+let cachedAltApiKey = null;
+let cachedAltApiKeyTime = 0;
 let cachedConfig = null;
 let cachedConfigTime = 0;
 const CACHE_TTL = 30000; // 30 seconds
@@ -120,6 +126,15 @@ function getCachedGroqApiKey() {
     return cachedGroqApiKey;
 }
 
+function getCachedAltApiKey() {
+    const now = Date.now();
+    if (cachedAltApiKey === null || now - cachedAltApiKeyTime > CACHE_TTL) {
+        cachedAltApiKey = getAltApiKey();
+        cachedAltApiKeyTime = now;
+    }
+    return cachedAltApiKey;
+}
+
 function getCachedConfig() {
     const now = Date.now();
     if (cachedConfig === null || now - cachedConfigTime > CACHE_TTL) {
@@ -135,6 +150,8 @@ function invalidateCredentialsCache() {
     cachedApiKeyTime = 0;
     cachedGroqApiKey = null;
     cachedGroqApiKeyTime = 0;
+    cachedAltApiKey = null;
+    cachedAltApiKeyTime = 0;
     cachedGenAI = null;
     cachedGenAIKey = null;
 }
@@ -606,10 +623,302 @@ async function sendToGroq(transcription) {
     }
 }
 
+const OPENROUTER_FREE_VISION_FALLBACKS = [
+    'openrouter/free',
+    'nvidia/nemotron-3.5-super-vl:free',
+    'google/gemma-4-31b-it:free',
+    'google/gemma-4-26b-a4b-it:free',
+    'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+];
+
+const ALT_PROVIDER_PRESETS = {
+    openrouter: {
+        baseUrl: 'https://openrouter.ai/api/v1',
+        defaultModel: 'openrouter/free',
+    },
+    mistral: {
+        baseUrl: 'https://api.mistral.ai/v1',
+        defaultModel: 'pixtral-12b-2409',
+    },
+    nvidia: {
+        baseUrl: 'https://integrate.api.nvidia.com/v1',
+        defaultModel: 'nvidia/nemotron-nano-12b-v2-vl',
+    },
+    openai: {
+        baseUrl: 'https://api.openai.com/v1',
+        defaultModel: 'gpt-4o-mini',
+    },
+};
+
+function classifyProviderFailure(status, message = '') {
+    const msg = String(message || '').toLowerCase();
+    const isAuthError = status === 401 || status === 403 || msg.includes('api key') || msg.includes('unauthorized') || msg.includes('invalid authentication');
+    const isDailyLimit =
+        msg.includes('perday') ||
+        msg.includes('per_day') ||
+        msg.includes('daily') ||
+        msg.includes('rpd') ||
+        msg.includes('limit: 20') ||
+        status === 404 ||
+        msg.includes('not found');
+    const isRateOrTransient =
+        status === 429 ||
+        status === 503 ||
+        status === 502 ||
+        status === 500 ||
+        status === 413 ||
+        msg.includes('resource_exhausted') ||
+        msg.includes('quota') ||
+        msg.includes('rate limit') ||
+        msg.includes('too many requests') ||
+        msg.includes('unavailable') ||
+        msg.includes('high demand');
+
+    return {
+        isAuthError,
+        isDailyLimit,
+        isRateOrTransient,
+    };
+}
+
+function getAltProviderCandidates(config) {
+    const preset = config.altProviderPreset || 'openrouter';
+    const presetInfo = ALT_PROVIDER_PRESETS[preset] || ALT_PROVIDER_PRESETS.openrouter;
+    const rawBaseUrl = (preset === 'custom' ? config.altBaseUrl : config.altBaseUrl || presetInfo.baseUrl) || presetInfo.baseUrl;
+    const baseUrl = String(rawBaseUrl).trim().replace(/\/+$/, '');
+    const primaryModel = String(config.altModel || presetInfo.defaultModel).trim();
+    const isOpenRouter = preset === 'openrouter' || baseUrl.includes('openrouter.ai');
+
+    const models = [primaryModel];
+    if (isOpenRouter) {
+        for (const candidate of OPENROUTER_FREE_VISION_FALLBACKS) {
+            if (!models.includes(candidate)) models.push(candidate);
+        }
+    } else if (preset === 'mistral' && !models.includes('mistral-small-latest')) {
+        models.push('mistral-small-latest');
+    }
+
+    return { preset, baseUrl, isOpenRouter, models: models.filter(Boolean) };
+}
+
+async function consumeOpenAICompatibleStream(response, onTextUpdate) {
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let sseBuffer = '';
+    let fullText = '';
+    let isFirst = true;
+    let finishReason = null;
+
+    while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        const chunk = decoder.decode(value, { stream: true });
+        sseBuffer += chunk;
+        const lines = sseBuffer.split(/\r?\n/);
+        sseBuffer = lines.pop() ?? '';
+
+        for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (!line.startsWith('data: ')) continue;
+
+            const data = line.slice(6).trim();
+            if (!data || data === '[DONE]') continue;
+
+            try {
+                const json = JSON.parse(data);
+                finishReason = json.choices?.[0]?.finish_reason || finishReason;
+                const token = json.choices?.[0]?.delta?.content || '';
+                if (!token) continue;
+
+                fullText += token;
+                const displayText = stripThinkingTags(fullText);
+                if (displayText) {
+                    onTextUpdate(isFirst ? 'new-response' : 'update-response', displayText);
+                    isFirst = false;
+                }
+            } catch (_) {}
+        }
+    }
+
+    return {
+        text: stripThinkingTags(fullText),
+        finishReason,
+    };
+}
+
+async function sendImageToAltProvider(base64Data, prompt) {
+    const altApiKey = getCachedAltApiKey();
+    if (!altApiKey) {
+        return { success: false, error: 'No alternative API key configured' };
+    }
+
+    const config = getCachedConfig();
+    const { baseUrl, isOpenRouter, models } = getAltProviderCandidates(config);
+    const availableModels = models.filter(model => isModelAvailable(`alt:${baseUrl}:${model}`));
+    const candidates = availableModels.length > 0 ? availableModels : models;
+
+    let lastError = 'Alternative API failed';
+
+    for (const model of candidates) {
+        logTransportEvent('alt.image.request', {
+            baseUrl,
+            model,
+            imageBytes: Buffer.byteLength(base64Data, 'base64'),
+        });
+
+        try {
+            const headers = {
+                Authorization: `Bearer ${altApiKey}`,
+                'Content-Type': 'application/json',
+            };
+            if (isOpenRouter) {
+                headers['HTTP-Referer'] = 'https://github.com/KattaHemaVarshini-28/Optimus';
+                headers['X-Title'] = 'Optimus';
+            }
+
+            const response = await fetch(`${baseUrl}/chat/completions`, {
+                method: 'POST',
+                headers,
+                signal: AbortSignal.timeout(45000),
+                body: JSON.stringify({
+                    model,
+                    messages: [
+                        { role: 'system', content: currentSystemPrompt || 'You are a helpful assistant.' },
+                        {
+                            role: 'user',
+                            content: [
+                                { type: 'text', text: prompt },
+                                {
+                                    type: 'image_url',
+                                    image_url: {
+                                        url: `data:image/jpeg;base64,${base64Data}`,
+                                    },
+                                },
+                            ],
+                        },
+                    ],
+                    stream: true,
+                    temperature: 0.7,
+                    max_tokens: 2048,
+                }),
+            });
+
+            if (!response.ok) {
+                const errorText = await response.text();
+                lastError = `Alternative API (${model}): HTTP ${response.status}`;
+                logTransportEvent('alt.image.http_error', { model, status: response.status, body: errorText });
+                const failure = classifyProviderFailure(response.status, errorText);
+                if (failure.isAuthError) {
+                    return { success: false, error: `${lastError} — check your API key` };
+                }
+                if (failure.isDailyLimit || failure.isRateOrTransient) {
+                    markModelUnavailable(`alt:${baseUrl}:${model}`, {
+                        permanentForDay: failure.isDailyLimit,
+                        cooldownMs: 90000,
+                    });
+                    continue;
+                }
+                continue;
+            }
+
+            const { text: cleanedResponse, finishReason } = await consumeOpenAICompatibleStream(response, (channel, text) =>
+                sendToRenderer(channel, text)
+            );
+
+            if (!cleanedResponse) {
+                lastError = `Alternative API (${model}) returned an empty response (${finishReason || 'unknown'})`;
+                logTransportEvent('alt.image.empty_response', { model, finishReason });
+                markModelUnavailable(`alt:${baseUrl}:${model}`, { cooldownMs: 60000 });
+                continue;
+            }
+
+            saveScreenAnalysis(prompt, cleanedResponse, model);
+            logTransportEvent('alt.image.completed', { model, response: cleanedResponse });
+            return { success: true, text: cleanedResponse, model };
+        } catch (error) {
+            lastError = `Alternative API (${model}): ${error.message}`;
+            logTransportEvent('alt.image.error', { model, error: error.message });
+            markModelUnavailable(`alt:${baseUrl}:${model}`, { cooldownMs: 45000 });
+        }
+    }
+
+    return { success: false, exhausted: true, error: lastError };
+}
+
+async function sendTextToAltProvider(transcription) {
+    const altApiKey = getCachedAltApiKey();
+    if (!altApiKey || !transcription || !transcription.trim()) return false;
+
+    const config = getCachedConfig();
+    const { baseUrl, isOpenRouter, models } = getAltProviderCandidates(config);
+    const model = models.find(m => isModelAvailable(`alt:${baseUrl}:${m}`)) || models[0];
+    if (!model) return false;
+
+    groqConversationHistory.push({ role: 'user', content: transcription.trim() });
+    if (groqConversationHistory.length > 20) {
+        groqConversationHistory = groqConversationHistory.slice(-20);
+    }
+
+    const trimmedHistory = trimConversationHistoryForGroq(groqConversationHistory, 14000);
+    const systemPrompt = currentSystemPrompt || 'You are a helpful assistant.';
+    const messages = [{ role: 'system', content: systemPrompt }, ...trimmedHistory];
+
+    try {
+        const headers = {
+            Authorization: `Bearer ${altApiKey}`,
+            'Content-Type': 'application/json',
+        };
+        if (isOpenRouter) {
+            headers['HTTP-Referer'] = 'https://github.com/KattaHemaVarshini-28/Optimus';
+            headers['X-Title'] = 'Optimus';
+        }
+
+        const response = await fetch(`${baseUrl}/chat/completions`, {
+            method: 'POST',
+            headers,
+            signal: AbortSignal.timeout(45000),
+            body: JSON.stringify({
+                model,
+                messages,
+                stream: true,
+                temperature: 0.7,
+                max_tokens: 2048,
+            }),
+        });
+
+        if (!response.ok) {
+            groqConversationHistory.pop();
+            return false;
+        }
+
+        const { text: cleanedResponse } = await consumeOpenAICompatibleStream(response, (channel, text) => sendToRenderer(channel, text));
+        if (!cleanedResponse) {
+            groqConversationHistory.pop();
+            return false;
+        }
+
+        groqConversationHistory.push({ role: 'assistant', content: cleanedResponse });
+        saveConversationTurn(transcription, cleanedResponse);
+        sendToRenderer('update-status', 'Listening...');
+        return true;
+    } catch (_) {
+        groqConversationHistory.pop();
+        return false;
+    }
+}
+
 async function sendImageToGroq(base64Data, prompt) {
     const groqApiKey = getCachedGroqApiKey();
+    if (!groqApiKey) {
+        return { success: false, error: 'No Groq API key configured' };
+    }
     const config = getCachedConfig();
     const model = config.groqImageModel || 'qwen/qwen3.8-27b';
+
+    if (!isModelAvailable(`groq:${model}`)) {
+        return { success: false, exhausted: true, error: `Groq (${model}) is temporarily rate-limited` };
+    }
 
     logTransportEvent('groq.image.request', {
         model,
@@ -656,11 +965,18 @@ async function sendImageToGroq(base64Data, prompt) {
                 status: response.status,
                 body: errorText,
             });
-            if (getApiKey()) {
-                console.log('Falling back to Gemini for image processing...');
-                return await sendImageToGeminiHttp(base64Data, prompt);
+            const failure = classifyProviderFailure(response.status, errorText);
+            if (!failure.isAuthError) {
+                markModelUnavailable(`groq:${model}`, {
+                    permanentForDay: failure.isDailyLimit && !errorText.toLowerCase().includes('tokens per minute'),
+                    cooldownMs: response.status === 413 ? 30000 : 90000,
+                });
             }
-            return { success: false, error: `Groq error: ${response.status}` };
+            return {
+                success: false,
+                exhausted: failure.isRateOrTransient || failure.isDailyLimit,
+                error: `Groq error: ${response.status}`,
+            };
         }
 
         logTransportEvent('groq.image.http_response', {
@@ -1046,7 +1362,7 @@ async function attemptReconnect() {
         if (isUserClosing || !sessionParams || reconnectGen !== currentSessionGeneration) {
             try {
                 await Promise.race([session?.close?.(), new Promise(r => setTimeout(r, 400))]);
-            } catch {}
+            } catch { }
             return false;
         }
 
@@ -1251,69 +1567,93 @@ async function sendAudioToGemini(base64Data, geminiSessionRef) {
 }
 
 async function sendImageToGeminiHttp(base64Data, prompt) {
-    // Get available model based on rate limits
-    const model = getAvailableModel();
-
     const apiKey = getCachedApiKey();
     if (!apiKey) {
-        return { success: false, error: 'No API key configured' };
+        return { success: false, error: 'No Gemini API key configured' };
     }
 
-    try {
-        // Reuse GoogleGenAI instance if key hasn't changed
-        if (!cachedGenAI || cachedGenAIKey !== apiKey) {
-            cachedGenAI = new GoogleGenAI({ apiKey: apiKey });
-            cachedGenAIKey = apiKey;
-        }
-        const ai = cachedGenAI;
+    const candidates = getAvailableGeminiVisionModels();
+    if (candidates.length === 0) {
+        return {
+            success: false,
+            exhausted: true,
+            error: 'All Gemini free vision models reached their rate limit for today.',
+        };
+    }
 
-        const contents = [
-            {
-                inlineData: {
-                    mimeType: 'image/jpeg',
-                    data: base64Data,
-                },
+    if (!cachedGenAI || cachedGenAIKey !== apiKey) {
+        cachedGenAI = new GoogleGenAI({ apiKey: apiKey });
+        cachedGenAIKey = apiKey;
+    }
+    const ai = cachedGenAI;
+
+    const contents = [
+        {
+            inlineData: {
+                mimeType: 'image/jpeg',
+                data: base64Data,
             },
-            { text: prompt },
-        ];
+        },
+        { text: prompt },
+    ];
 
-        console.log(`Sending image to ${model} (streaming)...`);
-        const response = await ai.models.generateContentStream({
-            model: model,
-            contents: contents,
-        });
+    let lastError = 'Gemini image request failed';
 
-        // Increment count after successful call
-        incrementLimitCount(model);
-
-        // Stream the response
-        let fullText = '';
+    for (const model of candidates) {
         let isFirst = true;
-        for await (const chunk of response) {
-            const chunkText = chunk.text;
-            if (chunkText) {
-                fullText += chunkText;
-                // Send to renderer - new response for first chunk, update for subsequent
-                sendToRenderer(isFirst ? 'new-response' : 'update-response', fullText);
-                isFirst = false;
+        try {
+            console.log(`Sending image to ${model} (streaming)...`);
+            const response = await ai.models.generateContentStream({
+                model,
+                contents,
+            });
+
+            let fullText = '';
+            for await (const chunk of response) {
+                const chunkText = chunk.text;
+                if (chunkText) {
+                    fullText += chunkText;
+                    sendToRenderer(isFirst ? 'new-response' : 'update-response', fullText);
+                    isFirst = false;
+                }
+            }
+
+            if (!fullText.trim()) {
+                lastError = `${model} returned an empty response`;
+                markModelUnavailable(model, { cooldownMs: 60000 });
+                continue;
+            }
+
+            incrementLimitCount(model);
+            console.log(`Image response completed from ${model}`);
+            saveScreenAnalysis(prompt, fullText, model);
+            return { success: true, text: fullText, model };
+        } catch (error) {
+            const msg = error?.message || String(error || 'Unknown Gemini error');
+            const status = error?.status || error?.code || (msg.match(/\b(401|403|404|429|500|502|503)\b/)?.[1] ? Number(RegExp.$1) : 0);
+            lastError = `${model}: ${msg}`;
+            console.error(`Error sending image to ${model}:`, msg);
+
+            const failure = classifyProviderFailure(status, msg);
+            if (failure.isAuthError) {
+                cachedGenAI = null;
+                cachedGenAIKey = null;
+                return { success: false, error: msg };
+            }
+
+            // Mark model unavailable/exhausted only if nothing was streamed to user yet
+            markModelUnavailable(model, {
+                permanentForDay: failure.isDailyLimit,
+                cooldownMs: failure.isRateOrTransient ? 90000 : 45000,
+            });
+
+            if (!isFirst) {
+                return { success: false, error: msg };
             }
         }
-
-        console.log(`Image response completed from ${model}`);
-
-        // Save screen analysis to history
-        saveScreenAnalysis(prompt, fullText, model);
-
-        return { success: true, text: fullText, model: model };
-    } catch (error) {
-        console.error('Error sending image to Gemini HTTP:', error);
-        // If the error might be auth-related, invalidate the cached client
-        if (error.message && (error.message.includes('API key') || error.message.includes('401') || error.message.includes('403'))) {
-            cachedGenAI = null;
-            cachedGenAIKey = null;
-        }
-        return { success: false, error: error.message };
     }
+
+    return { success: false, exhausted: true, error: lastError };
 }
 
 /** Start dialog choices for a Cloud session. Anything missing or invalid is left out; the server treats every field as optional. */
@@ -1408,6 +1748,15 @@ function setupGeminiIpcHandlers(geminiSessionRef, cloudAuth, getMainWindow) {
         reconnectTimer = null;
         currentSessionGeneration++;
         currentProviderMode = 'byok';
+        if (!apiKey || !String(apiKey).trim()) {
+            if (getCachedGroqApiKey() || getCachedAltApiKey()) {
+                currentSystemPrompt = getSystemPrompt(profile, customPrompt, false);
+                initializeNewSession(profile, customPrompt);
+                sendToRenderer('update-status', 'Ready (Screen / Text mode)');
+                return true;
+            }
+            return false;
+        }
         const session = await initializeGeminiSession(apiKey, customPrompt, profile, language);
         if (session) {
             geminiSessionRef.current = session;
@@ -1540,14 +1889,48 @@ function setupGeminiIpcHandlers(geminiSessionRef, cloudAuth, getMainWindow) {
                 return result;
             }
 
-            // Prefer Gemini Flash for image processing if Gemini key is configured (sub-second streaming)
-            if (getCachedApiKey()) {
-                return await sendImageToGeminiHttp(data, prompt);
-            } else if (getCachedGroqApiKey()) {
-                return await sendImageToGroq(data, prompt);
-            } else {
+            const config = getCachedConfig();
+            const hasGemini = Boolean(getCachedApiKey());
+            const hasGroq = Boolean(getCachedGroqApiKey());
+            const hasAlt = Boolean(getCachedAltApiKey());
+
+            const preferred = config.screenProvider || 'auto';
+            const providerOrders = {
+                alt: ['alt', 'groq', 'gemini'],
+                groq: ['groq', 'alt', 'gemini'],
+                gemini: ['gemini', 'groq', 'alt'],
+                auto: ['gemini', 'groq', 'alt'],
+            };
+            const order = (providerOrders[preferred] || providerOrders.auto).filter(
+                provider => (provider === 'gemini' && hasGemini) || (provider === 'groq' && hasGroq) || (provider === 'alt' && hasAlt)
+            );
+
+            if (order.length === 0) {
                 return { success: false, error: 'No API key configured for screen analysis' };
             }
+
+            const errors = [];
+            for (const provider of order) {
+                let result;
+                if (provider === 'gemini') {
+                    result = await sendImageToGeminiHttp(data, prompt);
+                } else if (provider === 'groq') {
+                    result = await sendImageToGroq(data, prompt);
+                } else if (provider === 'alt') {
+                    result = await sendImageToAltProvider(data, prompt);
+                }
+                if (result?.success) {
+                    return result;
+                }
+                if (result?.error) {
+                    errors.push(result.error);
+                }
+            }
+
+            return {
+                success: false,
+                error: `${errors[errors.length - 1] || 'All configured screen-analysis providers hit their limit.'} Add or switch an Alternative Vision API key (OpenRouter / Mistral / Custom) on Home → Alternative Vision API.`,
+            };
         } catch (error) {
             console.error('Error sending image:', error);
             return { success: false, error: error.message };
@@ -1586,6 +1969,11 @@ function setupGeminiIpcHandlers(geminiSessionRef, cloudAuth, getMainWindow) {
             if (hasGroqKey()) {
                 sendToGroq(text.trim());
                 return { success: true };
+            }
+
+            if (getCachedAltApiKey()) {
+                const sentAlt = await sendTextToAltProvider(text.trim());
+                if (sentAlt) return { success: true };
             }
 
             if (geminiSessionRef.current) {
@@ -1642,7 +2030,7 @@ function setupGeminiIpcHandlers(geminiSessionRef, cloudAuth, getMainWindow) {
             stopMacOSAudioCapture();
 
             if (currentProviderMode === 'cloud') {
-                await Promise.race([closeCloud().catch(() => {}), new Promise(r => setTimeout(r, 700))]);
+                await Promise.race([closeCloud().catch(() => { }), new Promise(r => setTimeout(r, 700))]);
                 currentProviderMode = 'byok';
                 closeTransportLog();
                 return { success: true };
@@ -1660,7 +2048,10 @@ function setupGeminiIpcHandlers(geminiSessionRef, cloudAuth, getMainWindow) {
             const activeSession = geminiSessionRef.current;
             geminiSessionRef.current = null;
             if (activeSession) {
-                await Promise.race([Promise.resolve(activeSession.close?.()).catch(() => {}), new Promise(r => setTimeout(r, 600))]);
+                await Promise.race([
+                    Promise.resolve(activeSession.close?.()).catch(() => { }),
+                    new Promise(r => setTimeout(r, 600)),
+                ]);
             }
             closeTransportLog();
 

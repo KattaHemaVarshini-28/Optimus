@@ -13,11 +13,16 @@ const DEFAULT_CONFIG = {
     groqModel: 'qwen/qwen3.8-27b',
     groqImageModel: 'qwen/qwen3.8-27b',
     disableGroqThinking: true,
+    screenProvider: 'auto',
+    altProviderPreset: 'openrouter',
+    altBaseUrl: 'https://openrouter.ai/api/v1',
+    altModel: 'openrouter/free',
 };
 
 const DEFAULT_CREDENTIALS = {
     apiKey: '',
     groqApiKey: '',
+    altApiKey: '',
 };
 
 const DEFAULT_PREFERENCES = {
@@ -247,6 +252,14 @@ function setGroqApiKey(groqApiKey) {
     return setCredentials({ groqApiKey });
 }
 
+function getAltApiKey() {
+    return getCredentials().altApiKey || '';
+}
+
+function setAltApiKey(altApiKey) {
+    return setCredentials({ altApiKey });
+}
+
 // ============ PREFERENCES ============
 
 function getPreferences() {
@@ -312,6 +325,57 @@ function getTodayDateString() {
     return now.toISOString().split('T')[0]; // YYYY-MM-DD
 }
 
+const GEMINI_VISION_MODELS = [
+    'gemini-3.6-flash',
+    'gemini-3.5-flash',
+    'gemini-2.5-flash',
+    'gemini-3.5-flash-lite',
+    'gemini-2.5-flash-lite',
+    'gemini-3-flash-preview',
+    'gemini-3.1-flash-lite-preview',
+    'gemma-4-31b-it',
+    'gemma-4-26b-a4b-it',
+];
+
+// In-memory short cooldowns (e.g. per-minute rate limits or 503 unavailability)
+const temporaryCooldowns = new Map();
+
+function ensureTodayLimitFields(entry) {
+    let changed = false;
+    if (!entry.flash) {
+        entry.flash = { count: 0 };
+        changed = true;
+    }
+    if (!entry.flashLite) {
+        entry.flashLite = { count: 0 };
+        changed = true;
+    }
+    if (!entry.groq) {
+        entry.groq = {
+            'qwen3-32b': { chars: 0, limit: 1500000 },
+            'gpt-oss-120b': { chars: 0, limit: 600000 },
+            'gpt-oss-20b': { chars: 0, limit: 600000 },
+            'kimi-k2-instruct': { chars: 0, limit: 600000 },
+        };
+        changed = true;
+    }
+    if (!entry.gemini) {
+        entry.gemini = {
+            'gemma-4-26b-a4b-it': { chars: 0 },
+        };
+        changed = true;
+    }
+    if (!Array.isArray(entry.exhaustedModels)) {
+        entry.exhaustedModels = [];
+        changed = true;
+    }
+    if (!entry.modelCounts || typeof entry.modelCounts !== 'object') {
+        entry.modelCounts = {};
+        changed = true;
+    }
+    return changed;
+}
+
 function getTodayLimits() {
     const limits = getLimits();
     const today = getTodayDateString();
@@ -320,21 +384,9 @@ function getTodayLimits() {
     const todayEntry = limits.data.find(entry => entry.date === today);
 
     if (todayEntry) {
-        // ensure new fields exist
-        if (!todayEntry.groq) {
-            todayEntry.groq = {
-                'qwen3-32b': { chars: 0, limit: 1500000 },
-                'gpt-oss-120b': { chars: 0, limit: 600000 },
-                'gpt-oss-20b': { chars: 0, limit: 600000 },
-                'kimi-k2-instruct': { chars: 0, limit: 600000 },
-            };
+        if (ensureTodayLimitFields(todayEntry)) {
+            setLimits(limits);
         }
-        if (!todayEntry.gemini) {
-            todayEntry.gemini = {
-                'gemma-4-26b-a4b-it': { chars: 0 },
-            };
-        }
-        setLimits(limits);
         return todayEntry;
     }
 
@@ -344,6 +396,8 @@ function getTodayLimits() {
         date: today,
         flash: { count: 0 },
         flashLite: { count: 0 },
+        modelCounts: {},
+        exhaustedModels: [],
         groq: {
             'qwen3-32b': { chars: 0, limit: 1500000 },
             'gpt-oss-120b': { chars: 0, limit: 600000 },
@@ -361,35 +415,47 @@ function getTodayLimits() {
 }
 
 function incrementLimitCount(model) {
+    const todayEntry = getTodayLimits();
     const limits = getLimits();
-    const today = getTodayDateString();
 
-    // Find or create today's entry
-    let todayEntry = limits.data.find(entry => entry.date === today);
+    todayEntry.modelCounts[model] = (todayEntry.modelCounts[model] || 0) + 1;
 
-    if (!todayEntry) {
-        // Clean old entries and create new one
-        limits.data = [];
-        todayEntry = {
-            date: today,
-            flash: { count: 0 },
-            flashLite: { count: 0 },
-        };
-        limits.data.push(todayEntry);
-    } else {
-        // Clean old entries, keep only today
-        limits.data = limits.data.filter(entry => entry.date === today);
-    }
-
-    // Increment the appropriate model count
-    if (model === 'gemini-3.6-flash' || model === 'gemini-2.5-flash') {
-        todayEntry.flash.count++;
-    } else if (model === 'gemini-3.5-flash-lite' || model === 'gemini-2.5-flash-lite') {
+    // Preserve backward-compatible flash/flashLite aggregate counters
+    if (model.includes('lite')) {
         todayEntry.flashLite.count++;
+    } else if (model.includes('flash')) {
+        todayEntry.flash.count++;
     }
 
     setLimits(limits);
     return todayEntry;
+}
+
+function markModelUnavailable(modelKey, { permanentForDay = false, cooldownMs = 90000 } = {}) {
+    if (!modelKey) return;
+    if (permanentForDay) {
+        const todayEntry = getTodayLimits();
+        const limits = getLimits();
+        if (!todayEntry.exhaustedModels.includes(modelKey)) {
+            todayEntry.exhaustedModels.push(modelKey);
+            setLimits(limits);
+        }
+    } else {
+        temporaryCooldowns.set(modelKey, Date.now() + cooldownMs);
+    }
+}
+
+function isModelAvailable(modelKey) {
+    if (!modelKey) return false;
+    const until = temporaryCooldowns.get(modelKey);
+    if (until && Date.now() < until) {
+        return false;
+    }
+    if (until && Date.now() >= until) {
+        temporaryCooldowns.delete(modelKey);
+    }
+    const todayEntry = getTodayLimits();
+    return !(todayEntry.exhaustedModels || []).includes(modelKey);
 }
 
 function incrementCharUsage(provider, model, charCount) {
@@ -407,18 +473,19 @@ function incrementCharUsage(provider, model, charCount) {
     return todayEntry;
 }
 
-function getAvailableModel() {
+function getAvailableGeminiVisionModels() {
     const todayLimits = getTodayLimits();
+    const counts = todayLimits.modelCounts || {};
+    const available = GEMINI_VISION_MODELS.filter(model => isModelAvailable(model));
+    // Prefer models with < 20 requests today first, keeping declaration order
+    const underSoftCap = available.filter(model => (counts[model] || 0) < 20);
+    const overSoftCap = available.filter(model => (counts[model] || 0) >= 20);
+    return [...underSoftCap, ...overSoftCap];
+}
 
-    // RPD limits: flash = 20, flash-lite = 20
-    // After both exhausted, fall back to flash (for paid API users)
-    if (todayLimits.flash.count < 20) {
-        return 'gemini-3.6-flash';
-    } else if (todayLimits.flashLite.count < 20) {
-        return 'gemini-3.5-flash-lite';
-    }
-
-    return 'gemini-3.6-flash'; // Default to flash for paid API users
+function getAvailableModel() {
+    const candidates = getAvailableGeminiVisionModels();
+    return candidates[0] || 'gemini-3.6-flash';
 }
 
 function getModelForToday() {
@@ -574,6 +641,8 @@ module.exports = {
     setApiKey,
     getGroqApiKey,
     setGroqApiKey,
+    getAltApiKey,
+    setAltApiKey,
 
     // Preferences
     getPreferences,
@@ -590,6 +659,9 @@ module.exports = {
     getTodayLimits,
     incrementLimitCount,
     getAvailableModel,
+    getAvailableGeminiVisionModels,
+    markModelUnavailable,
+    isModelAvailable,
     incrementCharUsage,
     getModelForToday,
 

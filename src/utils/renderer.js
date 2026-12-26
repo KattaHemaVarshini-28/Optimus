@@ -56,6 +56,13 @@ const storage = {
     async setGroqApiKey(groqApiKey) {
         return ipcRenderer.invoke('storage:set-groq-api-key', groqApiKey);
     },
+    async getAltApiKey() {
+        const result = await ipcRenderer.invoke('storage:get-alt-api-key');
+        return result.success ? result.data : '';
+    },
+    async setAltApiKey(altApiKey) {
+        return ipcRenderer.invoke('storage:set-alt-api-key', altApiKey);
+    },
 
     // Preferences
     async getPreferences() {

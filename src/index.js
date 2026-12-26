@@ -213,6 +213,26 @@ function setupStorageIpcHandlers(cloudAuth) {
         }
     });
 
+    ipcMain.handle('storage:get-alt-api-key', async () => {
+        try {
+            return { success: true, data: storage.getAltApiKey() };
+        } catch (error) {
+            console.error('Error getting Alternative API key:', error);
+            return { success: false, error: error.message };
+        }
+    });
+
+    ipcMain.handle('storage:set-alt-api-key', async (event, altApiKey) => {
+        try {
+            storage.setAltApiKey(altApiKey);
+            invalidateCredentialsCache();
+            return { success: true };
+        } catch (error) {
+            console.error('Error setting Alternative API key:', error);
+            return { success: false, error: error.message };
+        }
+    });
+
     // ============ PREFERENCES ============
     ipcMain.handle('storage:get-preferences', async () => {
         try {
