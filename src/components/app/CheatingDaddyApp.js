@@ -813,6 +813,7 @@ export class CheatingDaddyApp extends LitElement {
     disconnectedCallback() {
         super.disconnectedCallback();
         this._stopTimer();
+        this._endHeaderDrag();
         clearTimeout(this._focusableTimer);
         if (this._onGlobalPointerDown) {
             window.removeEventListener('pointerdown', this._onGlobalPointerDown, true);
@@ -976,29 +977,43 @@ export class CheatingDaddyApp extends LitElement {
             this._headerDragged = false;
             return;
         }
+        this._endHeaderDrag();
         this._headerDragged = false;
-        this._headerDrag = { x: event.screenX, y: event.screenY, pointerId: event.pointerId, target: event.target };
-        // Capture on the original tab so a click without movement still activates it.
-        try {
-            event.target.setPointerCapture(event.pointerId);
-        } catch (_) {}
+        this._headerDrag = { x: event.screenX, y: event.screenY, pointerId: event.pointerId };
+        this._boundHeaderMove = e => this._moveHeaderDrag(e);
+        this._boundHeaderEnd = e => this._endHeaderDrag(e);
+        window.addEventListener('pointermove', this._boundHeaderMove, true);
+        window.addEventListener('pointerup', this._boundHeaderEnd, true);
+        window.addEventListener('pointercancel', this._boundHeaderEnd, true);
+        window.addEventListener('blur', this._boundHeaderEnd, true);
         if (window.require) window.require('electron').ipcRenderer.send('window-drag-start');
     }
 
     _moveHeaderDrag(event) {
-        if (!this._headerDrag || event.pointerId !== this._headerDrag.pointerId) return;
+        if (!this._headerDrag) return;
+        if ((event.buttons & 1) === 0) {
+            this._endHeaderDrag();
+            return;
+        }
         if (Math.hypot(event.screenX - this._headerDrag.x, event.screenY - this._headerDrag.y) >= 4) this._headerDragged = true;
         if (this._headerDragged && window.require) window.require('electron').ipcRenderer.send('window-drag-move');
     }
 
     _endHeaderDrag(event) {
-        if (!this._headerDrag || (event && event.pointerId !== this._headerDrag.pointerId)) return;
-        const { target, pointerId } = this._headerDrag;
+        if (!this._headerDrag) return;
+        if (event && event.type && event.type !== 'blur' && event.pointerId !== this._headerDrag.pointerId) return;
         this._headerDrag = null;
         this._headerDragged = false;
-        try {
-            if (target?.hasPointerCapture?.(pointerId)) target.releasePointerCapture(pointerId);
-        } catch (_) {}
+        if (this._boundHeaderMove) {
+            window.removeEventListener('pointermove', this._boundHeaderMove, true);
+            this._boundHeaderMove = null;
+        }
+        if (this._boundHeaderEnd) {
+            window.removeEventListener('pointerup', this._boundHeaderEnd, true);
+            window.removeEventListener('pointercancel', this._boundHeaderEnd, true);
+            window.removeEventListener('blur', this._boundHeaderEnd, true);
+            this._boundHeaderEnd = null;
+        }
         if (window.require) window.require('electron').ipcRenderer.send('window-drag-end');
     }
 
@@ -1436,14 +1451,7 @@ export class CheatingDaddyApp extends LitElement {
         ];
 
         return html`
-            <header
-                class="top-navigation"
-                @pointerdown=${this._startHeaderDrag}
-                @pointermove=${this._moveHeaderDrag}
-                @pointerup=${this._endHeaderDrag}
-                @pointercancel=${this._endHeaderDrag}
-                @lostpointercapture=${this._endHeaderDrag}
-            >
+            <header class="top-navigation" @pointerdown=${this._startHeaderDrag}>
                 <nav class="navigation-scroll" aria-label="Main navigation">
                     <div class="segments" role="group" aria-label="Choose page">
                         ${items.map(
@@ -1512,14 +1520,7 @@ export class CheatingDaddyApp extends LitElement {
         if (!this._isLiveMode()) return '';
 
         return html`
-            <div
-                class="live-bar"
-                @pointerdown=${this._startHeaderDrag}
-                @pointermove=${this._moveHeaderDrag}
-                @pointerup=${this._endHeaderDrag}
-                @pointercancel=${this._endHeaderDrag}
-                @lostpointercapture=${this._endHeaderDrag}
-            >
+            <div class="live-bar" @pointerdown=${this._startHeaderDrag}>
                 <div class="live-bar-left" style="gap: 10px; min-width: 0;">
                     <button class="live-bar-back" @click=${() => this.handleClose()} aria-label="End session">
                         <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">

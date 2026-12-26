@@ -142,6 +142,12 @@ function manageWindowZoom(window, screen, isShortcutRecording = () => false) {
         }
     };
 
+    let zoomTimer = null;
+    const scheduleZoom = () => {
+        clearTimeout(zoomTimer);
+        zoomTimer = setTimeout(applyZoom, 120);
+    };
+
     const onDisplayMetricsChanged = (_event, _display, changedMetrics) => {
         if (changedMetrics.includes('workArea') || changedMetrics.includes('bounds') || changedMetrics.includes('scaleFactor')) {
             applyZoom();
@@ -150,12 +156,13 @@ function manageWindowZoom(window, screen, isShortcutRecording = () => false) {
 
     window.webContents.on('dom-ready', applyZoom);
     blockZoomKeys(window.webContents, isShortcutRecording);
-    window.on('move', applyZoom);
+    window.on('move', scheduleZoom);
     window.on('moved', applyZoom);
     screen.on('display-metrics-changed', onDisplayMetricsChanged);
 
     window.once('closed', () => {
-        window.removeListener('move', applyZoom);
+        clearTimeout(zoomTimer);
+        window.removeListener('move', scheduleZoom);
         window.removeListener('moved', applyZoom);
         screen.removeListener('display-metrics-changed', onDisplayMetricsChanged);
     });

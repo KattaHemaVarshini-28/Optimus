@@ -199,12 +199,8 @@ function createWindow(sendToRenderer, geminiSessionRef) {
         updateGlobalShortcuts(keybinds, mainWindow, sendToRenderer, geminiSessionRef);
     };
 
-    initShortcuts();
-
     mainWindow.webContents.once('dom-ready', () => {
-        setTimeout(() => {
-            initShortcuts();
-        }, 150);
+        initShortcuts();
     });
 
     // In-window keyboard shortcuts fallback
@@ -728,9 +724,12 @@ function setupWindowIpcHandlers(mainWindow, sendToRenderer, geminiSessionRef, in
     ipcMain.on('window-drag-start', onDragStart);
     ipcMain.on('window-drag-move', onDragMove);
     ipcMain.on('window-drag-end', onDragEnd);
-    mainWindow.on('blur', () => {
+    const clearDrag = () => {
         headerDrag = null;
-    });
+    };
+    mainWindow.on('blur', clearDrag);
+    mainWindow.on('hide', clearDrag);
+    mainWindow.on('minimize', clearDrag);
 
     const onUpdateKeybinds = (event, newKeybinds) => {
         if (!mainWindow.isDestroyed()) {

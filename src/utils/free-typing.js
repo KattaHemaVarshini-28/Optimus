@@ -36,8 +36,8 @@ let target = null; // { send(channel, payload), isAlive(), shouldAutoRelease?() 
 let lastActivityAt = 0;
 let idleTimer = null;
 
-const IDLE_OUTSIDE_MS = 3500;
-const IDLE_HARD_MS = 15000;
+const IDLE_OUTSIDE_MS = 1200;
+const IDLE_HARD_MS = 10000;
 
 function keyMap() {
     const keys = [];
@@ -128,7 +128,7 @@ function start(shortcut) {
         if (idleMs >= IDLE_HARD_MS || (idleMs >= IDLE_OUTSIDE_MS && target.shouldAutoRelease?.())) {
             stop('cancel');
         }
-    }, 500);
+    }, 250);
     notify({ type: 'state', active: true, shortcut });
     return true;
 }

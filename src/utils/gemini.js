@@ -737,7 +737,7 @@ async function consumeOpenAICompatibleStream(response, onTextUpdate) {
                     onTextUpdate(isFirst ? 'new-response' : 'update-response', displayText);
                     isFirst = false;
                 }
-            } catch (_) {}
+            } catch (_) { }
         }
     }
 
@@ -1172,144 +1172,147 @@ async function initializeGeminiSession(apiKey, customPrompt = '', profile = 'int
     }
 
     try {
-        const session = await client.live.connect({
-            model: getConfig().geminiLiveModel,
-            callbacks: {
-                onopen: function () {
-                    logTransportEvent('gemini.live.opened', {});
-                    sendToRenderer('update-status', 'Live session connected');
-                },
-                onmessage: function (message) {
-                    console.log('----------------', message);
-                    logTransportEvent('gemini.live.message', message);
+        const session = await Promise.race([
+            client.live.connect({
+                model: getConfig().geminiLiveModel,
+                callbacks: {
+                    onopen: function () {
+                        logTransportEvent('gemini.live.opened', {});
+                        sendToRenderer('update-status', 'Live session connected');
+                    },
+                    onmessage: function (message) {
+                        console.log('----------------', message);
+                        logTransportEvent('gemini.live.message', message);
 
-                    // Handle input transcription (what was spoken)
-                    if (!voiceListeningEnabled) {
+                        // Handle input transcription (what was spoken)
+                        if (!voiceListeningEnabled) {
+                            if (message.serverContent?.turnComplete) {
+                                currentTranscription = '';
+                                messageBuffer = '';
+                                groqRequestStartedForTurn = false;
+                            }
+                            return;
+                        }
+
+                        if (message.serverContent?.inputTranscription?.results) {
+                            currentTranscription += formatSpeakerResults(message.serverContent.inputTranscription.results);
+                        } else if (message.serverContent?.inputTranscription?.text) {
+                            const text = message.serverContent.inputTranscription.text;
+                            if (text.trim() !== '') {
+                                currentTranscription += text;
+                            }
+                        }
+
+                        if (message.serverContent?.inputTranscription) {
+                            scheduleTranscriptionToGroq();
+                        }
+
+                        if (!hasGroqKey() && message.serverContent?.outputTranscription?.text) {
+                            const isFirstChunk = messageBuffer === '';
+                            messageBuffer += message.serverContent.outputTranscription.text;
+                            sendToRenderer(isFirstChunk ? 'new-response' : 'update-response', messageBuffer);
+                        }
+
+                        if (message.serverContent?.generationComplete) {
+                            if (hasGroqKey()) {
+                                flushTranscriptionToGroq();
+                            } else if (currentTranscription.trim() !== '') {
+                                if (messageBuffer.trim() !== '') {
+                                    saveConversationTurn(currentTranscription, messageBuffer);
+                                }
+                                currentTranscription = '';
+                            }
+                            messageBuffer = '';
+                        }
+
                         if (message.serverContent?.turnComplete) {
+                            if (hasGroqKey()) {
+                                flushTranscriptionToGroq();
+                            }
                             currentTranscription = '';
                             messageBuffer = '';
                             groqRequestStartedForTurn = false;
+                            sendToRenderer('update-status', 'Listening...');
                         }
-                        return;
-                    }
+                    },
+                    onerror: function (e) {
+                        console.log('Session error:', e.message);
+                        logTransportEvent('gemini.live.error', {
+                            error: e.message,
+                        });
+                        sendToRenderer('update-status', 'Error: ' + e.message);
+                    },
+                    onclose: function (e) {
+                        console.log('Session closed:', e.code, e.reason);
+                        logTransportEvent('gemini.live.closed', {
+                            code: e.code,
+                            reason: e.reason,
+                        });
 
-                    if (message.serverContent?.inputTranscription?.results) {
-                        currentTranscription += formatSpeakerResults(message.serverContent.inputTranscription.results);
-                    } else if (message.serverContent?.inputTranscription?.text) {
-                        const text = message.serverContent.inputTranscription.text;
-                        if (text.trim() !== '') {
-                            currentTranscription += text;
+                        // Don't reconnect if user intentionally closed
+                        if (isUserClosing) {
+                            isUserClosing = false;
+                            closeTransportLog();
+                            sendToRenderer('update-status', 'Session closed');
+                            return;
                         }
-                    }
 
-                    if (message.serverContent?.inputTranscription) {
-                        scheduleTranscriptionToGroq();
-                    }
-
-                    if (!hasGroqKey() && message.serverContent?.outputTranscription?.text) {
-                        const isFirstChunk = messageBuffer === '';
-                        messageBuffer += message.serverContent.outputTranscription.text;
-                        sendToRenderer(isFirstChunk ? 'new-response' : 'update-response', messageBuffer);
-                    }
-
-                    if (message.serverContent?.generationComplete) {
-                        if (hasGroqKey()) {
-                            flushTranscriptionToGroq();
-                        } else if (currentTranscription.trim() !== '') {
-                            if (messageBuffer.trim() !== '') {
-                                saveConversationTurn(currentTranscription, messageBuffer);
+                        if (!voiceListeningEnabled) {
+                            if (global.geminiSessionRef) {
+                                global.geminiSessionRef.current = null;
                             }
-                            currentTranscription = '';
+                            sendToRenderer('update-status', 'Voice off (manual only)');
+                            return;
                         }
-                        messageBuffer = '';
-                    }
 
-                    if (message.serverContent?.turnComplete) {
-                        if (hasGroqKey()) {
-                            flushTranscriptionToGroq();
+                        const reasonLower = (e.reason || '').toLowerCase();
+                        const isPermanentError =
+                            reasonLower.includes('quota') ||
+                            reasonLower.includes('billing') ||
+                            reasonLower.includes('exceeded') ||
+                            reasonLower.includes('api_key') ||
+                            reasonLower.includes('permission') ||
+                            reasonLower.includes('unauthenticated');
+
+                        if (isPermanentError) {
+                            closeTransportLog();
+                            sendToRenderer('update-status', 'API Quota Exceeded');
+                            sendToRenderer(
+                                'new-response',
+                                `⚠️ **Gemini API Error:** ${e.reason || 'You have exceeded your current quota or your API key lacks access. Please check your API key and billing in Google AI Studio (https://aistudio.google.com/).'}`
+                            );
+                            return;
                         }
-                        currentTranscription = '';
-                        messageBuffer = '';
-                        groqRequestStartedForTurn = false;
-                        sendToRenderer('update-status', 'Listening...');
-                    }
-                },
-                onerror: function (e) {
-                    console.log('Session error:', e.message);
-                    logTransportEvent('gemini.live.error', {
-                        error: e.message,
-                    });
-                    sendToRenderer('update-status', 'Error: ' + e.message);
-                },
-                onclose: function (e) {
-                    console.log('Session closed:', e.code, e.reason);
-                    logTransportEvent('gemini.live.closed', {
-                        code: e.code,
-                        reason: e.reason,
-                    });
 
-                    // Don't reconnect if user intentionally closed
-                    if (isUserClosing) {
-                        isUserClosing = false;
-                        closeTransportLog();
-                        sendToRenderer('update-status', 'Session closed');
-                        return;
-                    }
-
-                    if (!voiceListeningEnabled) {
-                        if (global.geminiSessionRef) {
-                            global.geminiSessionRef.current = null;
+                        // Attempt reconnection for network/transient disconnects
+                        if (sessionParams && reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
+                            attemptReconnect();
+                        } else {
+                            closeTransportLog();
+                            sendToRenderer('update-status', 'Session closed');
                         }
-                        sendToRenderer('update-status', 'Voice off (manual only)');
-                        return;
-                    }
-
-                    const reasonLower = (e.reason || '').toLowerCase();
-                    const isPermanentError =
-                        reasonLower.includes('quota') ||
-                        reasonLower.includes('billing') ||
-                        reasonLower.includes('exceeded') ||
-                        reasonLower.includes('api_key') ||
-                        reasonLower.includes('permission') ||
-                        reasonLower.includes('unauthenticated');
-
-                    if (isPermanentError) {
-                        closeTransportLog();
-                        sendToRenderer('update-status', 'API Quota Exceeded');
-                        sendToRenderer(
-                            'new-response',
-                            `⚠️ **Gemini API Error:** ${e.reason || 'You have exceeded your current quota or your API key lacks access. Please check your API key and billing in Google AI Studio (https://aistudio.google.com/).'}`
-                        );
-                        return;
-                    }
-
-                    // Attempt reconnection for network/transient disconnects
-                    if (sessionParams && reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
-                        attemptReconnect();
-                    } else {
-                        closeTransportLog();
-                        sendToRenderer('update-status', 'Session closed');
-                    }
+                    },
                 },
-            },
-            config: {
-                responseModalities: [Modality.AUDIO],
-                proactivity: { proactiveAudio: true },
-                outputAudioTranscription: {},
-                tools: enabledTools,
-                // Enable speaker diarization
-                inputAudioTranscription: {
-                    enableSpeakerDiarization: true,
-                    minSpeakerCount: 2,
-                    maxSpeakerCount: 2,
+                config: {
+                    responseModalities: [Modality.AUDIO],
+                    proactivity: { proactiveAudio: true },
+                    outputAudioTranscription: {},
+                    tools: enabledTools,
+                    // Enable speaker diarization
+                    inputAudioTranscription: {
+                        enableSpeakerDiarization: true,
+                        minSpeakerCount: 2,
+                        maxSpeakerCount: 2,
+                    },
+                    contextWindowCompression: { slidingWindow: {} },
+                    speechConfig: { languageCode: language },
+                    systemInstruction: {
+                        parts: [{ text: systemPrompt }],
+                    },
                 },
-                contextWindowCompression: { slidingWindow: {} },
-                speechConfig: { languageCode: language },
-                systemInstruction: {
-                    parts: [{ text: systemPrompt }],
-                },
-            },
-        });
+            }),
+            new Promise((_, reject) => setTimeout(() => reject(new Error('Gemini Live connect timed out')), 12000)),
+        ]);
 
         isInitializingSession = false;
         if (!isReconnect) {
