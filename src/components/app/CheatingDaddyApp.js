@@ -723,6 +723,17 @@ export class CheatingDaddyApp extends LitElement {
         if (window.require) {
             const { ipcRenderer } = window.require('electron');
 
+            const EDITABLE_SELECTOR =
+                'input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]), textarea, select, [contenteditable="true"]';
+
+            const getDeepActiveElement = () => {
+                let active = document.activeElement;
+                while (active && active.shadowRoot && active.shadowRoot.activeElement) {
+                    active = active.shadowRoot.activeElement;
+                }
+                return active;
+            };
+
             this._onGlobalPointerDown = event => {
                 const path = event.composedPath ? event.composedPath() : [event.target];
                 const isLiveSettingsTrigger = path.some(el => el instanceof Element && el.matches('.live-bar-back[aria-haspopup="dialog"]'));
@@ -734,10 +745,38 @@ export class CheatingDaddyApp extends LitElement {
                     if (!isTextInput) {
                         ipcRenderer.send('stop-free-typing');
                     }
+                    return;
+                }
+
+                // On Home/Settings views: stay focusable=false for all buttons/tabs/bars so clicking Start Session
+                // or nav tabs never steals focus or exits fullscreen; only enable focus when clicking an editable field.
+                clearTimeout(this._focusableTimer);
+                const isEditable = path.some(el => el instanceof Element && el.matches(EDITABLE_SELECTOR));
+                if (isEditable) {
+                    ipcRenderer.sendSync('set-window-focusable', true);
+                } else {
+                    this._focusableTimer = setTimeout(() => {
+                        const active = getDeepActiveElement();
+                        if (!active || !(active instanceof Element) || !active.matches(EDITABLE_SELECTOR)) {
+                            ipcRenderer.send('set-window-focusable', false);
+                        }
+                    }, 80);
                 }
             };
 
+            this._onGlobalFocusOut = () => {
+                if (this._isLiveMode()) return;
+                clearTimeout(this._focusableTimer);
+                this._focusableTimer = setTimeout(() => {
+                    const active = getDeepActiveElement();
+                    if (!active || !(active instanceof Element) || !active.matches(EDITABLE_SELECTOR)) {
+                        ipcRenderer.send('set-window-focusable', false);
+                    }
+                }, 80);
+            };
+
             window.addEventListener('pointerdown', this._onGlobalPointerDown, true);
+            window.addEventListener('focusout', this._onGlobalFocusOut, true);
 
             ipcRenderer.on('cloud-response', (_, response) => this.handleCloudResponse(response));
             ipcRenderer.on('cloud-billing-update', (_, billing) => {
@@ -774,8 +813,12 @@ export class CheatingDaddyApp extends LitElement {
     disconnectedCallback() {
         super.disconnectedCallback();
         this._stopTimer();
+        clearTimeout(this._focusableTimer);
         if (this._onGlobalPointerDown) {
             window.removeEventListener('pointerdown', this._onGlobalPointerDown, true);
+        }
+        if (this._onGlobalFocusOut) {
+            window.removeEventListener('focusout', this._onGlobalFocusOut, true);
         }
         if (window.require) {
             const { ipcRenderer } = window.require('electron');

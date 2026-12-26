@@ -69,6 +69,7 @@ function setWindowStealthFocusable(mainWindow, focusable) {
             }
         } else if (!mainWindow.isFocusable()) {
             mainWindow.setFocusable(true);
+            mainWindow.focus();
         }
         mainWindow.setSkipTaskbar(true);
         mainWindow.setAlwaysOnTop(true, 'screen-saver', 1);
@@ -84,7 +85,7 @@ function showWindowSilently(mainWindow) {
     }
     setClickThrough(mainWindow, false);
     if (process.platform === 'win32') {
-        setWindowStealthFocusable(mainWindow, !liveViewActive);
+        setWindowStealthFocusable(mainWindow, false);
         mainWindow.showInactive();
         mainWindow.setSkipTaskbar(true);
         mainWindow.setAlwaysOnTop(true, 'screen-saver', 1);
@@ -117,7 +118,7 @@ function createWindow(sendToRenderer, geminiSessionRef) {
         hasShadow: false,
         skipTaskbar: true,
         show: !shouldStartHidden,
-        focusable: true,
+        focusable: process.platform !== 'win32',
         alwaysOnTop: process.platform === 'win32',
         ...(process.platform === 'win32' ? { icon: path.join(__dirname, '../assets/logo.ico') } : {}),
         webPreferences: {
@@ -525,6 +526,9 @@ function setupWindowIpcHandlers(mainWindow, sendToRenderer, geminiSessionRef, in
     const setRecording = recording => {
         shortcutRecording = recording;
         if (!mainWindow.webContents.isDestroyed()) mainWindow.webContents.setIgnoreMenuShortcuts(recording);
+        if (process.platform === 'win32' && !liveViewActive) {
+            setWindowStealthFocusable(mainWindow, recording);
+        }
         if (recording) {
             freeTyping.release();
             globalShortcut.unregisterAll();
@@ -606,7 +610,7 @@ function setupWindowIpcHandlers(mainWindow, sendToRenderer, geminiSessionRef, in
             windowSizes.setMode(view === 'onboarding' ? 'onboarding' : isLiveMode ? 'live' : 'main');
 
             if (process.platform === 'win32') {
-                setWindowStealthFocusable(mainWindow, !isLiveMode);
+                setWindowStealthFocusable(mainWindow, false);
                 mainWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
                 mainWindow.setSkipTaskbar(true);
                 mainWindow.setAlwaysOnTop(true, 'screen-saver', 1);
